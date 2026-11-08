@@ -1,11 +1,19 @@
 import functools
 import json
 import logging
+import os
 
+from django.conf import settings
 from django.http import HttpResponse, QueryDict
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
+
+# Import translation utility
+try:
+    from utils.api.translation import TranslationAPIView, get_translation_string
+except ImportError:
+    pass  # Translations are optional
 
 logger = logging.getLogger("")
 

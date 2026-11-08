@@ -1,0 +1,75 @@
+{
+  "en_US": {
+    // Common Messages
+    "msg_success": "Success",
+    "msg_error": "Error",
+    "no_data_available": "No data available",
+    "loading": "Loading...",
+    "submitting": "Submitting...",
+    "msg_upload_failed": "Upload failed",
+    "msg_unsupported_format": "Unsupported file format",
+    
+    // Navigation
+    "nav_home": "Home",
+    "nav_problems": "Problems",
+    "nav_contests": "Contests",
+    "nav_rankings": "Rankings",
+    "nav_status": "Status",
+    "nav_login": "Login",
+    "nav_logout": "Logout",
+    
+    // Problem Pages
+    "problem_title": "Title",
+    "problem_source": "Source",
+    "problem_tags": "Tags",
+    "problem_content": "Content",
+    "submit_solution": "Submit Solution",
+    "submit_code": "Code",
+    "problem_time_limit": "Time Limit",
+    "problem_memory_limit": "Memory Limit",
+    
+    // Status Messages
+    "status_accepted": "Accepted (AC)",
+    "status_wrong_answer": "Wrong Answer (WA)",
+    "status_time_limit_exceeded": "Time Limit Exceeded (TLE)",
+    "status_memory_limit_exceeded": "Memory Limit Exceeded (MLE)",
+    "status_compilation_error": "Compilation Error (CE)",
+    "status_runtime_error": "Runtime Error (RE)",
+    "status_idl": "Output Limit Exceeded (IDL)",
+    
+    // Contest Pages
+    "contest_title": "Title",
+    "contest_start_time": "Start Time",
+    "contest_end_time": "End Time",
+    "contest_register_deadline": "Registration Deadline",
+    "contest_rules": "Rules",
+    
+    // Rankings
+    "rankings_acm": "ACM Ranking",
+    "rankings_oi": "OI Ranking",
+    "username": "Username",
+    "total_solved": "Total Solved",
+    "score": "Score",
+    
+    // Forms
+    "username_field": "Username",
+    "password": "Password",
+    "confirm_password": "Confirm Password",
+    "email": "Email",
+    "submit_form": "Submit",
+    "cancel": "Cancel",
+    "edit": "Edit",
+    "delete": "Delete",
+    "save": "Save",
+    
+    // Problem Submission
+    "language": "Language",
+    "compile": "Compile",
+    "test": "Test",
+    "judge_result": "Judge Result",
+    
+    // Pagination
+    "prev": "Previous",
+    "next": "Next"
+  }
+}

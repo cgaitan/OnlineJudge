@@ -1,0 +1,75 @@
+{
+  "es_ES": {
+    // Common Messages
+    "msg_success": "Éxito",
+    "msg_error": "Error",
+    "no_data_available": "No hay datos disponibles",
+    "loading": "Cargando...",
+    "submitting": "Enviando...",
+    "msg_upload_failed": "Error de carga",
+    "msg_unsupported_format": "Formato de archivo no compatible",
+    
+    // Navigation
+    "nav_home": "Inicio",
+    "nav_problems": "Problemas",
+    "nav_contests": "Competencias",
+    "nav_rankings": "Clasificaciones",
+    "nav_status": "Estado",
+    "nav_login": "Iniciar Sesión",
+    "nav_logout": "Cerrar Sesión",
+    
+    // Problem Pages
+    "problem_title": "Título",
+    "problem_source": "Fuente",
+    "problem_tags": "Etiquetas",
+    "problem_content": "Contenido",
+    "submit_solution": "Enviar Solución",
+    "submit_code": "Código",
+    "problem_time_limit": "Límite de Tiempo",
+    "problem_memory_limit": "Límite de Memoria",
+    
+    // Status Messages
+    "status_accepted": "Aceptado (AC)",
+    "status_wrong_answer": "Respuesta Incorrecta (WA)",
+    "status_time_limit_exceeded": "Límite de Tiempo Excedido (TLE)",
+    "status_memory_limit_exceeded": "Límite de Memoria Excedido (MLE)",
+    "status_compilation_error": "Error de Compilación (CE)",
+    "status_runtime_error": "Error de Ejecución (RE)",
+    "status_idl": "Salida Limitada (IDL)",
+    
+    // Contest Pages
+    "contest_title": "Título",
+    "contest_start_time": "Hora de Inicio",
+    "contest_end_time": "Hora de Finalización",
+    "contest_register_deadline": "Plazo de Registro",
+    "contest_rules": "Reglas",
+    
+    // Rankings
+    "rankings_acm": "Clasificación ACM",
+    "rankings_oi": "Clasificación OI",
+    "username": "Usuario",
+    "total_solved": "Total Resuelto",
+    "score": "Puntos",
+    
+    // Forms
+    "username_field": "Nombre de Usuario",
+    "password": "Contraseña",
+    "confirm_password": "Confirmar Contraseña",
+    "email": "Correo Electrónico",
+    "submit_form": "Enviar",
+    "cancel": "Cancelar",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "save": "Guardar",
+    
+    // Problem Submission
+    "language": "Lenguaje",
+    "compile": "Compilar",
+    "test": "Probar",
+    "judge_result": "Resultado del Juicio",
+    
+    // Pagination
+    "prev": "Anterior",
+    "next": "Siguiente"
+  }
+}

@@ -1,6 +1,8 @@
 from django.conf.urls import include, url
+from utils.api.translation import TranslationAPIView
 
 urlpatterns = [
+    url(r"^api/translations/", TranslationAPIView.as_view(), name="translation"),
     url(r"^api/", include("account.urls.oj")),
     url(r"^api/admin/", include("account.urls.admin")),
     url(r"^api/", include("announcement.urls.oj")),
