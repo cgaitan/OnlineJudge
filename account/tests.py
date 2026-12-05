@@ -644,3 +644,56 @@ class OpenAPIAppkeyAPITest(APITestCase):
         resp = self.client.post(self.url, data={})
         self.assertSuccess(resp)
         self.assertEqual(resp.data["data"]["appkey"], User.objects.get(username=self.user.username).open_api_appkey)
+
+
+class UserProfileModelTest(APITestCase):
+    def test_legacy_admin_type_gets_matching_profile(self):
+        self.assertEqual(self.create_super_admin(login=False).profile, "admin")
+        self.assertEqual(self.create_admin(login=False).profile, "professor")
+        self.assertEqual(self.create_user("plain", "plain", login=False).profile, "competitor")
+
+    def test_set_profile_derives_fields(self):
+        user = self.create_user("someone", "someone", login=False)
+        user.set_profile("student")
+        user.save()
+        user.refresh_from_db()
+        self.assertEqual(user.admin_type, AdminType.REGULAR_USER)
+        self.assertFalse(user.copy_paste_enabled)
+        self.assertEqual(user.problem_permission, ProblemPermission.NONE)
+        user.set_profile("professor", problem_permission=ProblemPermission.ALL)
+        user.save()
+        user.refresh_from_db()
+        self.assertEqual(user.admin_type, AdminType.ADMIN)
+        self.assertTrue(user.copy_paste_enabled)
+        self.assertEqual(user.problem_permission, ProblemPermission.ALL)
+
+
+class CreateUserProfileAPITest(APITestCase):
+    def setUp(self):
+        self.url = self.reverse("create_user_api")
+        self.data = {"username": "new", "real_name": "New", "email": "new@example.com", "password": "123456"}
+
+    def test_super_admin_creates_professor(self):
+        self.create_super_admin()
+        resp = self.client.post(self.url, data=dict(self.data, profile="professor", problem_permission=ProblemPermission.OWN))
+        self.assertSuccess(resp)
+        self.assertEqual(resp.data["data"]["profile"], "professor")
+        self.assertEqual(resp.data["data"]["admin_type"], AdminType.ADMIN)
+
+    def test_professor_cannot_create_professor(self):
+        self.create_admin()
+        resp = self.client.post(self.url, data=dict(self.data, profile="professor"))
+        self.assertFailed(resp)
+
+    def test_professor_creates_student_with_legacy_fields(self):
+        self.create_admin()
+        resp = self.client.post(self.url, data=dict(self.data, admin_type=AdminType.REGULAR_USER, copy_paste_enabled=False))
+        self.assertSuccess(resp)
+        self.assertEqual(resp.data["data"]["profile"], "student")
+        self.assertFalse(resp.data["data"]["copy_paste_enabled"])
+
+    def test_profile_list(self):
+        self.create_admin()
+        resp = self.client.get(self.reverse("profile_list_api"))
+        self.assertSuccess(resp)
+        self.assertEqual(sorted(resp.data["data"]["creatable"]), ["competitor", "student"])

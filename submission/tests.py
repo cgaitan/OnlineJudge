@@ -7,7 +7,7 @@ from .models import Submission
 
 DEFAULT_PROBLEM_DATA = {"_id": "A-110", "title": "test", "description": "<p>test</p>", "input_description": "test",
                         "output_description": "test", "time_limit": 1000, "memory_limit": 256, "difficulty": "Low",
-                        "visible": True, "tags": ["test"], "languages": ["C", "C++", "Java", "Python2"], "template": {},
+                        "visible": True, "tags": ["test"], "languages": ["C", "C++", "Java", "JavaScript"], "template": {},
                         "samples": [{"input": "test", "output": "test"}], "spj": False, "spj_language": "C",
                         "spj_code": "", "test_case_id": "499b26290cc7994e0b497212e842ea85",
                         "test_case_score": [{"output_name": "1.out", "input_name": "1.in", "output_size": 0,
@@ -74,5 +74,33 @@ class SubmissionAPITest(SubmissionPrepare):
         resp = self.client.post(self.url, self.submission_data)
         self.assertFailed(resp)
         self.assertDictEqual(resp.data, {"error": "error",
-                                         "data": "Python3 is now allowed in the problem"})
+                                         "data": "Python3 is not allowed in the problem"})
         judge_task.assert_not_called()
+
+    def test_competitor_cannot_submit_golang(self, judge_task):
+        # Default profile of create_user is "competitor"; account/profiles.py allows ICPC languages only
+        self.problem.languages = self.problem.languages + ["Golang"]
+        self.problem.save()
+        self.submission_data.update({"language": "Golang"})
+        resp = self.client.post(self.url, self.submission_data)
+        self.assertFailed(resp)
+        self.assertEqual(resp.data["data"], "Golang is not allowed for your user profile")
+        judge_task.assert_not_called()
+
+    def test_competitor_cannot_submit_javascript(self, judge_task):
+        # JavaScript is in the problem fixture but is not an ICPC language
+        self.submission_data.update({"language": "JavaScript"})
+        resp = self.client.post(self.url, self.submission_data)
+        self.assertFailed(resp)
+        self.assertEqual(resp.data["data"], "JavaScript is not allowed for your user profile")
+        judge_task.assert_not_called()
+
+    def test_student_can_submit_golang(self, judge_task):
+        self.problem.languages = self.problem.languages + ["Golang"]
+        self.problem.save()
+        self.user.set_profile("student")
+        self.user.save()
+        self.submission_data.update({"language": "Golang"})
+        resp = self.client.post(self.url, self.submission_data)
+        self.assertSuccess(resp)
+        judge_task.assert_called()

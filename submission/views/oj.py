@@ -2,6 +2,7 @@ import ipaddress
 
 from account.decorators import login_required, check_contest_permission
 from contest.models import ContestStatus, ContestRuleType
+from judge.languages import is_language_allowed
 from judge.tasks import judge_task
 from options.options import SysOptions
 # from judge.dispatcher import JudgeDispatcher
@@ -71,6 +72,9 @@ class SubmissionAPI(APIView):
             return self.error("Problem not exist")
         if data["language"] not in problem.languages:
             return self.error(f"{data['language']} is not allowed in the problem")
+        # Per-profile language policy (account/profiles.py), e.g. competitors get ICPC languages only
+        if not is_language_allowed(request.user, data["language"]):
+            return self.error("%s is not allowed for your user profile" % data["language"])
         submission = Submission.objects.create(user_id=request.user.id,
                                                username=request.user.username,
                                                language=data["language"],

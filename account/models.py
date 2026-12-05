@@ -3,11 +3,8 @@ from django.conf import settings
 from django.db import models
 from utils.models import JSONField
 
-
-class AdminType(object):
-    REGULAR_USER = "Regular User"
-    ADMIN = "Admin"
-    SUPER_ADMIN = "Super Admin"
+# AdminType lives in profiles.py; re-exported here because the whole code base imports it from models
+from .profiles import AdminType, Capability, DEFAULT_PROFILE, get_profile, profile_for_legacy  # noqa: F401
 
 
 class ProblemPermission(object):
@@ -27,7 +24,10 @@ class User(AbstractBaseUser):
     username = models.TextField(unique=True)
     email = models.TextField(null=True)
     create_time = models.DateTimeField(auto_now_add=True, null=True)
-    # One of UserType
+    # Key of account.profiles.PROFILES; the source of truth for what the user is.
+    # admin_type and copy_paste_enabled are derived from it (see set_profile / save).
+    profile = models.TextField(default=DEFAULT_PROFILE)
+    # Permission tier (AdminType), kept because upstream code checks it everywhere
     admin_type = models.TextField(default=AdminType.REGULAR_USER)
     problem_permission = models.TextField(default=ProblemPermission.NONE)
     reset_password_token = models.TextField(null=True)
@@ -41,13 +41,42 @@ class User(AbstractBaseUser):
     open_api = models.BooleanField(default=False)
     open_api_appkey = models.TextField(null=True)
     is_disabled = models.BooleanField(default=False)
-    # Only meaningful for REGULAR_USER: False = "student" (copy/paste blocked in the code editor)
+    # Mirror of Capability.COPY_PASTE for the frontend code editor; derived from the profile on save
     copy_paste_enabled = models.BooleanField(default=True)
 
     USERNAME_FIELD = "username"
     REQUIRED_FIELDS = []
 
     objects = UserManager()
+
+    def get_profile(self):
+        return get_profile(self.profile)
+
+    def has_capability(self, capability):
+        return self.get_profile().has_capability(capability)
+
+    def set_profile(self, key, problem_permission=None):
+        """
+        Assign a profile and the fields derived from it. ``problem_permission`` only
+        matters for profiles on the ADMIN tier (professors choose Own or All).
+        """
+        profile = get_profile(key)
+        self.profile = profile.key
+        self.admin_type = profile.admin_type
+        if profile.admin_type == AdminType.SUPER_ADMIN:
+            self.problem_permission = ProblemPermission.ALL
+        elif profile.admin_type == AdminType.ADMIN:
+            self.problem_permission = problem_permission or ProblemPermission.OWN
+        else:
+            self.problem_permission = ProblemPermission.NONE
+        self.copy_paste_enabled = profile.has_capability(Capability.COPY_PASTE)
+
+    def save(self, *args, **kwargs):
+        # Code that still sets admin_type directly (inituser, upstream paths, tests) gets the matching profile
+        if self.get_profile().admin_type != self.admin_type:
+            self.profile = profile_for_legacy(self.admin_type, self.copy_paste_enabled)
+        self.copy_paste_enabled = self.get_profile().has_capability(Capability.COPY_PASTE)
+        super().save(*args, **kwargs)
 
     def is_admin(self):
         return self.admin_type == AdminType.ADMIN

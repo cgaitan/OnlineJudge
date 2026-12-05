@@ -102,7 +102,6 @@ class OptionKeys:
     smtp_config = "smtp_config"
     judge_server_token = "judge_server_token"
     throttling = "throttling"
-    languages = "languages"
 
 
 class OptionDefaultValue:
@@ -116,7 +115,6 @@ class OptionDefaultValue:
     judge_server_token = default_token
     throttling = {"ip": {"capacity": 100, "fill_rate": 0.1, "default_capacity": 50},
                   "user": {"capacity": 20, "fill_rate": 0.03, "default_capacity": 10}}
-    languages = languages
 
 
 class _SysOptionsMeta(type):
@@ -253,28 +251,23 @@ class _SysOptionsMeta(type):
     def throttling(cls, value):
         cls._set_option(OptionKeys.throttling, value)
 
-    @my_property(ttl=DEFAULT_SHORT_TTL)
+    # Programming languages come from code (judge/languages.py), not from the database:
+    # editing that file and restarting is enough. Migration options 0004 drops the old stored copy.
+    @my_property
     def languages(cls):
-        return cls._get_option(OptionKeys.languages)
+        return languages
 
-    @languages.setter
-    def languages(cls, value):
-        cls._set_option(OptionKeys.languages, value)
-
-    @my_property(ttl=DEFAULT_SHORT_TTL)
+    @my_property
     def spj_languages(cls):
         return [item for item in cls.languages if "spj" in item]
 
-    @my_property(ttl=DEFAULT_SHORT_TTL)
+    @my_property
     def language_names(cls):
         return [item["name"] for item in cls.languages]
 
-    @my_property(ttl=DEFAULT_SHORT_TTL)
+    @my_property
     def spj_language_names(cls):
         return [item["name"] for item in cls.languages if "spj" in item]
-
-    def reset_languages(cls):
-        cls.languages = languages
 
 
 class SysOptions(metaclass=_SysOptionsMeta):

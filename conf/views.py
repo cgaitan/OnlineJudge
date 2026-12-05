@@ -17,6 +17,7 @@ from account.decorators import super_admin_required
 from account.models import User
 from contest.models import Contest
 from judge.dispatcher import process_pending_task
+from judge.languages import languages_for_user
 from options.options import SysOptions
 from problem.models import Problem
 from submission.models import Submission
@@ -165,7 +166,12 @@ class JudgeServerHeartbeatAPI(CSRFExemptAPIView):
 
 class LanguagesAPI(APIView):
     def get(self, request):
-        return self.success({"languages": SysOptions.languages, "spj_languages": SysOptions.spj_languages})
+        """
+        Languages the current user may submit in (judge/languages.py filtered by the
+        user's profile). spj_languages is not filtered: only admins write special judges.
+        """
+        return self.success({"languages": languages_for_user(request.user),
+                             "spj_languages": SysOptions.spj_languages})
 
 
 class TestCasePruneAPI(APIView):

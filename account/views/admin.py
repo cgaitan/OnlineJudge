@@ -12,9 +12,19 @@ from utils.api import APIView, validate_serializer
 from utils.shortcuts import rand_str
 
 from ..decorators import super_admin_required, admin_role_required
-from ..models import AdminType, ProblemPermission, User, UserProfile
+from ..models import AdminType, User, UserProfile
+from ..profiles import PROFILES, Capability, get_profile, profile_for_legacy
 from ..serializers import EditUserSerializer, UserAdminSerializer, GenerateUserSerializer
 from ..serializers import ImportUserSeralizer, CreateUserSerializer
+
+
+def resolve_profile_key(data):
+    """Profile key from a create/edit payload: `profile`, or the legacy admin_type + copy_paste_enabled."""
+    if data.get("profile"):
+        return data["profile"]
+    if data.get("admin_type"):
+        return profile_for_legacy(data["admin_type"], data.get("copy_paste_enabled", True))
+    return None
 
 
 class UserAdminAPI(APIView):
@@ -62,17 +72,11 @@ class UserAdminAPI(APIView):
         pre_username = user.username
         user.username = data["username"].lower()
         user.email = data["email"].lower()
-        user.admin_type = data["admin_type"]
+        profile_key = resolve_profile_key(data)
+        if not profile_key:
+            return self.error("profile is required")
+        user.set_profile(profile_key, problem_permission=data["problem_permission"])
         user.is_disabled = data["is_disabled"]
-        # copy/paste is a student-only restriction; admins and professors always keep it
-        user.copy_paste_enabled = data["copy_paste_enabled"] if data["admin_type"] == AdminType.REGULAR_USER else True
-
-        if data["admin_type"] == AdminType.ADMIN:
-            user.problem_permission = data["problem_permission"]
-        elif data["admin_type"] == AdminType.SUPER_ADMIN:
-            user.problem_permission = ProblemPermission.ALL
-        else:
-            user.problem_permission = ProblemPermission.NONE
 
         if data["password"]:
             user.set_password(data["password"])
@@ -218,8 +222,12 @@ class CreateUserAPI(APIView):
         professors (Admin) can only create regular users (student / competitor).
         """
         data = request.data
-        if request.user.admin_type == AdminType.ADMIN and data["admin_type"] != AdminType.REGULAR_USER:
-            return self.error("Professors can only create student and competitor users")
+        profile_key = resolve_profile_key(data)
+        if not profile_key:
+            return self.error("profile is required")
+        creator = request.user.get_profile()
+        if not (creator.has_capability(Capability.CREATE_USERS) and profile_key in creator.can_create):
+            return self.error(f"{creator.label} users cannot create {get_profile(profile_key).label} users")
 
         username = data["username"].lower()
         email = data["email"].lower()
@@ -228,22 +236,24 @@ class CreateUserAPI(APIView):
         if User.objects.filter(email=email).exists():
             return self.error("Email already exists")
 
-        if data["admin_type"] == AdminType.SUPER_ADMIN:
-            problem_permission = ProblemPermission.ALL
-        elif data["admin_type"] == AdminType.ADMIN:
-            problem_permission = data["problem_permission"]
-        else:
-            problem_permission = ProblemPermission.NONE
-        copy_paste_enabled = data["copy_paste_enabled"] if data["admin_type"] == AdminType.REGULAR_USER else True
-
         try:
             with transaction.atomic():
-                user = User.objects.create(username=username, email=email,
-                                           password=make_password(data["password"]),
-                                           admin_type=data["admin_type"],
-                                           problem_permission=problem_permission,
-                                           copy_paste_enabled=copy_paste_enabled)
+                user = User(username=username, email=email, password=make_password(data["password"]))
+                user.set_profile(profile_key, problem_permission=data["problem_permission"])
+                user.save()
                 UserProfile.objects.create(user=user, real_name=data["real_name"])
         except IntegrityError:
             return self.error("Username or email already exists")
         return self.success(UserAdminSerializer(user).data)
+
+
+class ProfileListAPI(APIView):
+    @admin_role_required
+    def get(self, request):
+        """
+        User profiles from account/profiles.py, so the admin UI never hard-codes them.
+        `creatable` lists the profile keys the current user may create.
+        """
+        creator = request.user.get_profile()
+        creatable = sorted(creator.can_create) if creator.has_capability(Capability.CREATE_USERS) else []
+        return self.success({"profiles": [p.to_dict() for p in PROFILES.values()], "creatable": creatable})

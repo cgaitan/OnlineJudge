@@ -183,3 +183,21 @@ class DashboardInfoAPITest(APITestCase):
         resp = self.client.get(self.url)
         self.assertSuccess(resp)
         self.assertEqual(resp.data["data"]["user_count"], 1)
+
+
+class LanguagePolicyAPITest(APITestCase):
+    def _names(self):
+        resp = self.client.get(self.reverse("language_list_api"))
+        self.assertSuccess(resp)
+        return [item["name"] for item in resp.data["data"]["languages"]]
+
+    def test_anonymous_gets_every_language(self):
+        self.assertIn("Golang", self._names())
+
+    def test_competitor_gets_only_icpc_languages(self):
+        self.create_user("competitor", "competitor")
+        self.assertEqual(sorted(self._names()), ["C", "C++", "Java", "Python3"])
+
+    def test_professor_gets_golang(self):
+        self.create_admin()
+        self.assertIn("Golang", self._names())

@@ -3,6 +3,7 @@ from django import forms
 from utils.api import serializers, UsernameSerializer
 
 from .models import AdminType, ProblemPermission, User, UserProfile
+from .profiles import PROFILES
 
 
 class UserLoginSerializer(serializers.Serializer):
@@ -55,7 +56,7 @@ class UserAdminSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "username", "email", "admin_type", "problem_permission", "real_name",
                   "create_time", "last_login", "two_factor_auth", "open_api", "is_disabled",
-                  "copy_paste_enabled"]
+                  "copy_paste_enabled", "profile"]
 
     def get_real_name(self, obj):
         return obj.userprofile.real_name
@@ -66,7 +67,7 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "username", "email", "admin_type", "problem_permission",
                   "create_time", "last_login", "two_factor_auth", "open_api", "is_disabled",
-                  "copy_paste_enabled"]
+                  "copy_paste_enabled", "profile"]
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
@@ -91,7 +92,9 @@ class EditUserSerializer(serializers.Serializer):
     real_name = serializers.CharField(max_length=32, allow_blank=True, allow_null=True)
     password = serializers.CharField(min_length=6, allow_blank=True, required=False, default=None)
     email = serializers.EmailField(max_length=64)
-    admin_type = serializers.ChoiceField(choices=(AdminType.REGULAR_USER, AdminType.ADMIN, AdminType.SUPER_ADMIN))
+    # profile is preferred; admin_type + copy_paste_enabled is the legacy way to say the same thing
+    profile = serializers.ChoiceField(choices=list(PROFILES), required=False, allow_null=True, default=None)
+    admin_type = serializers.ChoiceField(choices=(AdminType.REGULAR_USER, AdminType.ADMIN, AdminType.SUPER_ADMIN), required=False)
     problem_permission = serializers.ChoiceField(choices=(ProblemPermission.NONE, ProblemPermission.OWN,
                                                           ProblemPermission.ALL))
     open_api = serializers.BooleanField()
@@ -105,7 +108,8 @@ class CreateUserSerializer(serializers.Serializer):
     real_name = serializers.CharField(max_length=32)
     email = serializers.EmailField(max_length=64)
     password = serializers.CharField(min_length=6, max_length=64)
-    admin_type = serializers.ChoiceField(choices=(AdminType.REGULAR_USER, AdminType.ADMIN, AdminType.SUPER_ADMIN))
+    profile = serializers.ChoiceField(choices=list(PROFILES), required=False, allow_null=True, default=None)
+    admin_type = serializers.ChoiceField(choices=(AdminType.REGULAR_USER, AdminType.ADMIN, AdminType.SUPER_ADMIN), required=False)
     problem_permission = serializers.ChoiceField(choices=(ProblemPermission.NONE, ProblemPermission.OWN,
                                                           ProblemPermission.ALL), default=ProblemPermission.NONE)
     copy_paste_enabled = serializers.BooleanField(default=True)
