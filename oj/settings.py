@@ -111,7 +111,7 @@ AUTH_PASSWORD_VALIDATORS = [
 LANGUAGE_CODE = 'en-us'
 LANGUAGES = [
     ('en', 'English'),
-    ('es_ES', 'Español'),
+    ('es-es', 'Español'),
 ]
 
 LOCALE_PATHS = [os.path.join(BASE_DIR, 'lang')]

@@ -31,7 +31,7 @@ coverage.xml
 # Translations (JSON files tracked)
 !lang/*.json
 !lang/**/*.json
-.ai/
+../.ai/
 
 http_locations.conf
 https_locations.conf
@@ -47,4 +47,4 @@ docker-compose.yml
 #   .ai/steering/     -> Behavioral steering rules for AI agents
 #   .ai/rules/        -> Code architecture and style standards
 #   .ai/harness/      -> Tool harness configurations
-.ai/
+../.ai/
