@@ -141,7 +141,7 @@ class Main {
     },
     "run": {
         "command": "/usr/bin/java -cp {exe_dir} -XX:MaxRAM={max_memory}k Main",
-        # Allows everything but sockets (JudgeServer/Judger/src/rules/java.c)
+        # Allows everything but sockets (Judger/src/rules/java.c, repo cgaitan/Judger)
         "seccomp_rule": "java",
         "env": default_env,
         "memory_limit_check_only": 1
