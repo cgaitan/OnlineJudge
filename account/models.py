@@ -41,6 +41,8 @@ class User(AbstractBaseUser):
     open_api = models.BooleanField(default=False)
     open_api_appkey = models.TextField(null=True)
     is_disabled = models.BooleanField(default=False)
+    # Only meaningful for REGULAR_USER: False = "student" (copy/paste blocked in the code editor)
+    copy_paste_enabled = models.BooleanField(default=True)
 
     USERNAME_FIELD = "username"
     REQUIRED_FIELDS = []

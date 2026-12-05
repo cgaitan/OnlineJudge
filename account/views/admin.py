@@ -11,10 +11,10 @@ from submission.models import Submission
 from utils.api import APIView, validate_serializer
 from utils.shortcuts import rand_str
 
-from ..decorators import super_admin_required
+from ..decorators import super_admin_required, admin_role_required
 from ..models import AdminType, ProblemPermission, User, UserProfile
 from ..serializers import EditUserSerializer, UserAdminSerializer, GenerateUserSerializer
-from ..serializers import ImportUserSeralizer
+from ..serializers import ImportUserSeralizer, CreateUserSerializer
 
 
 class UserAdminAPI(APIView):
@@ -64,6 +64,8 @@ class UserAdminAPI(APIView):
         user.email = data["email"].lower()
         user.admin_type = data["admin_type"]
         user.is_disabled = data["is_disabled"]
+        # copy/paste is a student-only restriction; admins and professors always keep it
+        user.copy_paste_enabled = data["copy_paste_enabled"] if data["admin_type"] == AdminType.REGULAR_USER else True
 
         if data["admin_type"] == AdminType.ADMIN:
             user.problem_permission = data["problem_permission"]
@@ -99,20 +101,25 @@ class UserAdminAPI(APIView):
         UserProfile.objects.filter(user=user).update(real_name=data["real_name"])
         return self.success(UserAdminSerializer(user).data)
 
-    @super_admin_required
+    @admin_role_required
     def get(self, request):
         """
-        User list api / Get user by id
+        User list api / Get user by id.
+        Professors (Admin) only see regular users; super admins see everyone.
         """
+        visible = User.objects.all()
+        if not request.user.is_super_admin():
+            visible = visible.filter(admin_type=AdminType.REGULAR_USER)
+
         user_id = request.GET.get("id")
         if user_id:
             try:
-                user = User.objects.get(id=user_id)
+                user = visible.get(id=user_id)
             except User.DoesNotExist:
                 return self.error("User does not exist")
             return self.success(UserAdminSerializer(user).data)
 
-        user = User.objects.all().order_by("-create_time")
+        user = visible.order_by("-create_time")
 
         keyword = request.GET.get("keyword", None)
         if keyword:
@@ -200,3 +207,43 @@ class GenerateUserAPI(APIView):
             #    duplicate key value violates unique constraint "user_username_key"
             #    DETAIL:  Key (username)=(root11) already exists.
             return self.error(str(e).split("\n")[1])
+
+
+class CreateUserAPI(APIView):
+    @validate_serializer(CreateUserSerializer)
+    @admin_role_required
+    def post(self, request):
+        """
+        Create one user. Super admins (Admin in the UI) can create any type;
+        professors (Admin) can only create regular users (student / competitor).
+        """
+        data = request.data
+        if request.user.admin_type == AdminType.ADMIN and data["admin_type"] != AdminType.REGULAR_USER:
+            return self.error("Professors can only create student and competitor users")
+
+        username = data["username"].lower()
+        email = data["email"].lower()
+        if User.objects.filter(username=username).exists():
+            return self.error("Username already exists")
+        if User.objects.filter(email=email).exists():
+            return self.error("Email already exists")
+
+        if data["admin_type"] == AdminType.SUPER_ADMIN:
+            problem_permission = ProblemPermission.ALL
+        elif data["admin_type"] == AdminType.ADMIN:
+            problem_permission = data["problem_permission"]
+        else:
+            problem_permission = ProblemPermission.NONE
+        copy_paste_enabled = data["copy_paste_enabled"] if data["admin_type"] == AdminType.REGULAR_USER else True
+
+        try:
+            with transaction.atomic():
+                user = User.objects.create(username=username, email=email,
+                                           password=make_password(data["password"]),
+                                           admin_type=data["admin_type"],
+                                           problem_permission=problem_permission,
+                                           copy_paste_enabled=copy_paste_enabled)
+                UserProfile.objects.create(user=user, real_name=data["real_name"])
+        except IntegrityError:
+            return self.error("Username or email already exists")
+        return self.success(UserAdminSerializer(user).data)

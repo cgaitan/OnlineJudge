@@ -54,7 +54,8 @@ class UserAdminSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "username", "email", "admin_type", "problem_permission", "real_name",
-                  "create_time", "last_login", "two_factor_auth", "open_api", "is_disabled"]
+                  "create_time", "last_login", "two_factor_auth", "open_api", "is_disabled",
+                  "copy_paste_enabled"]
 
     def get_real_name(self, obj):
         return obj.userprofile.real_name
@@ -64,7 +65,8 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "username", "email", "admin_type", "problem_permission",
-                  "create_time", "last_login", "two_factor_auth", "open_api", "is_disabled"]
+                  "create_time", "last_login", "two_factor_auth", "open_api", "is_disabled",
+                  "copy_paste_enabled"]
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
@@ -95,6 +97,18 @@ class EditUserSerializer(serializers.Serializer):
     open_api = serializers.BooleanField()
     two_factor_auth = serializers.BooleanField()
     is_disabled = serializers.BooleanField()
+    copy_paste_enabled = serializers.BooleanField(default=True)
+
+
+class CreateUserSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=32)
+    real_name = serializers.CharField(max_length=32)
+    email = serializers.EmailField(max_length=64)
+    password = serializers.CharField(min_length=6, max_length=64)
+    admin_type = serializers.ChoiceField(choices=(AdminType.REGULAR_USER, AdminType.ADMIN, AdminType.SUPER_ADMIN))
+    problem_permission = serializers.ChoiceField(choices=(ProblemPermission.NONE, ProblemPermission.OWN,
+                                                          ProblemPermission.ALL), default=ProblemPermission.NONE)
+    copy_paste_enabled = serializers.BooleanField(default=True)
 
 
 class EditUserProfileSerializer(serializers.Serializer):
