@@ -1,7 +1,10 @@
 import ipaddress
 
+from account.access import is_submission_reviewer, visible_submissions
 from account.decorators import login_required, check_contest_permission
-from contest.models import ContestStatus, ContestRuleType
+from account.tfa import contest_exempt, tfa_error, tfa_error_response
+from audit.models import AuditKind, record as audit
+from contest.models import ContestStatus
 from judge.languages import is_language_allowed
 from judge.tasks import judge_task
 from options.options import SysOptions
@@ -101,56 +104,55 @@ class SubmissionAPI(APIView):
             return self.error("Submission doesn't exist")
         if not submission.check_user_permission(request.user):
             return self.error("No permission for this submission")
+        # Results outside contests need a 2FA-verified session (account/tfa.py)
+        if not contest_exempt(submission.contest):
+            error = tfa_error(request)
+            if error:
+                return tfa_error_response(error)
+        if is_submission_reviewer(request.user, submission):
+            audit(request, AuditKind.SUBMISSION_VIEWED, {"submission_id": submission.id, "author_id": submission.user_id})
 
         if submission.problem.rule_type == ProblemRuleType.OI or request.user.is_admin_role():
             submission_data = SubmissionModelSerializer(submission).data
         else:
             submission_data = SubmissionSafeModelSerializer(submission).data
-        # 是否有权限取消共享
-        submission_data["can_unshare"] = submission.check_user_permission(request.user, check_share=False)
+        # Sharing is disabled (account/access.py): the frontend must not offer it
+        submission_data["can_unshare"] = False
+        submission_data["shared"] = False
         return self.success(submission_data)
 
     @validate_serializer(ShareSubmissionSerializer)
     @login_required
     def put(self, request):
         """
-        share submission
+        Share submission: disabled. Nobody but the author and their professor may see a submission.
         """
-        try:
-            submission = Submission.objects.select_related("problem").get(id=request.data["id"])
-        except Submission.DoesNotExist:
-            return self.error("Submission doesn't exist")
-        if not submission.check_user_permission(request.user, check_share=False):
-            return self.error("No permission to share the submission")
-        if submission.contest and submission.contest.status == ContestStatus.CONTEST_UNDERWAY:
-            return self.error("Can not share submission now")
-        submission.shared = request.data["shared"]
-        submission.save(update_fields=["shared"])
-        return self.success()
+        return self.error("Sharing submissions is disabled")
 
 
 class SubmissionListAPI(APIView):
+    @login_required
     def get(self, request):
         if not request.GET.get("limit"):
             return self.error("Limit is needed")
         if request.GET.get("contest_id"):
             return self.error("Parameter error")
+        error = tfa_error(request)
+        if error:
+            return tfa_error_response(error)
 
-        submissions = Submission.objects.filter(contest_id__isnull=True).select_related("problem__created_by")
+        # Practice submissions: the user's own, always (account/access.py). The old
+        # "show all submissions" option, "myself" and "username" filters are ignored.
+        submissions = visible_submissions(request.user).filter(contest_id__isnull=True, user_id=request.user.id)\
+            .select_related("problem__created_by")
         problem_id = request.GET.get("problem_id")
-        myself = request.GET.get("myself")
         result = request.GET.get("result")
-        username = request.GET.get("username")
         if problem_id:
             try:
                 problem = Problem.objects.get(_id=problem_id, contest_id__isnull=True, visible=True)
             except Problem.DoesNotExist:
                 return self.error("Problem doesn't exist")
             submissions = submissions.filter(problem=problem)
-        if (myself and myself == "1") or not SysOptions.submission_list_show_all:
-            submissions = submissions.filter(user_id=request.user.id)
-        elif username:
-            submissions = submissions.filter(username__icontains=username)
         if result:
             submissions = submissions.filter(result=result)
         data = self.paginate_data(request, submissions)
@@ -165,11 +167,15 @@ class ContestSubmissionListAPI(APIView):
             return self.error("Limit is needed")
 
         contest = self.contest
-        submissions = Submission.objects.filter(contest_id=contest.id).select_related("problem__created_by")
+        submissions = visible_submissions(request.user).filter(contest_id=contest.id)\
+            .select_related("problem__created_by")
+        is_contest_admin = request.user.is_contest_admin(contest)
         problem_id = request.GET.get("problem_id")
         myself = request.GET.get("myself")
         result = request.GET.get("result")
-        username = request.GET.get("username")
+        # Only contest admins may look at other users' submissions (results of others
+        # are visible to participants only through the scoreboard)
+        username = request.GET.get("username") if is_contest_admin else None
         if problem_id:
             try:
                 problem = Problem.objects.get(_id=problem_id, contest_id=contest.id, visible=True)
@@ -188,10 +194,8 @@ class ContestSubmissionListAPI(APIView):
         if contest.status != ContestStatus.CONTEST_NOT_START:
             submissions = submissions.filter(create_time__gte=contest.start_time)
 
-        # 封榜的时候只能看到自己的提交
-        if contest.rule_type == ContestRuleType.ACM:
-            if not contest.real_time_rank and not request.user.is_contest_admin(contest):
-                submissions = submissions.filter(user_id=request.user.id)
+        if not is_contest_admin:
+            submissions = submissions.filter(user_id=request.user.id)
 
         data = self.paginate_data(request, submissions)
         data["results"] = SubmissionListSerializer(data["results"], many=True, user=request.user).data

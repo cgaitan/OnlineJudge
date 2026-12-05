@@ -11,7 +11,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import StreamingHttpResponse, FileResponse
 
+from account.access import can_copy_problem, can_manage_contest
 from account.decorators import problem_permission_required, ensure_created_by
+from audit.models import AuditKind, record as audit
 from contest.models import Contest, ContestStatus
 from fps.parser import FPSHelper, FPSParser
 from judge.dispatcher import SPJCompiler
@@ -142,6 +144,7 @@ class TestCaseAPI(CSRFExemptAPIView, TestCaseZipProcessor):
 
         response["Content-Disposition"] = f"attachment; filename=problem_{problem.id}_test_cases.zip"
         response["Content-Length"] = os.path.getsize(file_name)
+        audit(request, AuditKind.TEST_CASE_DOWNLOADED, {"problem_id": problem.id, "contest_id": problem.contest_id})
         return response
 
     def post(self, request):
@@ -447,12 +450,16 @@ class MakeContestProblemPublicAPIView(APIView):
             return self.error("Duplicate display ID")
 
         try:
-            problem = Problem.objects.get(id=data["id"])
+            problem = Problem.objects.select_related("contest").get(id=data["id"])
         except Problem.DoesNotExist:
+            return self.error("Problem does not exist")
+        # Only the admins of the contest may publish its problems (before: any professor)
+        if not can_copy_problem(request.user, problem):
             return self.error("Problem does not exist")
 
         if not problem.contest or problem.is_public:
             return self.error("Already be a public problem")
+        audit(request, AuditKind.PROBLEM_COPIED, {"problem_id": problem.id, "to": "public"})
         problem.is_public = True
         problem.save()
         # https://docs.djangoproject.com/en/1.11/topics/db/queries/#copying-model-instances
@@ -474,9 +481,14 @@ class AddContestProblemAPI(APIView):
         data = request.data
         try:
             contest = Contest.objects.get(id=data["contest_id"])
-            problem = Problem.objects.get(id=data["problem_id"])
+            problem = Problem.objects.select_related("contest").get(id=data["problem_id"])
         except (Contest.DoesNotExist, Problem.DoesNotExist):
             return self.error("Contest or Problem does not exist")
+        # Before: no check at all, so any professor could copy any problem (including
+        # another professor's exam problem and its test cases) into any contest.
+        if not can_manage_contest(request.user, contest) or not can_copy_problem(request.user, problem):
+            return self.error("Contest or Problem does not exist")
+        audit(request, AuditKind.PROBLEM_COPIED, {"problem_id": problem.id, "to_contest": contest.id})
 
         if contest.status == ContestStatus.CONTEST_ENDED:
             return self.error("Contest has ended")
@@ -535,6 +547,7 @@ class ExportProblemAPI(APIView):
                 ensure_created_by(problem.contest, request.user)
             else:
                 ensure_created_by(problem, request.user)
+        audit(request, AuditKind.PROBLEM_EXPORTED, {"problem_ids": [p.id for p in problems]})
         path = f"/tmp/{rand_str()}.zip"
         with zipfile.ZipFile(path, "w") as zip_file:
             for index, problem in enumerate(problems):

@@ -1,6 +1,5 @@
 from django.db import models
 
-from utils.constants import ContestStatus
 from utils.models import JSONField
 from problem.models import Problem
 from contest.models import Contest
@@ -41,15 +40,11 @@ class Submission(models.Model):
     ip = models.TextField(null=True)
 
     def check_user_permission(self, user, check_share=True):
-        if self.user_id == user.id or user.is_super_admin() or user.can_mgmt_all_problem() or self.problem.created_by_id == user.id:
-            return True
-
-        if check_share:
-            if self.contest and self.contest.status != ContestStatus.CONTEST_ENDED:
-                return False
-            if self.problem.share_submission or self.shared:
-                return True
-        return False
+        # Rules live in account/access.py. Sharing (``shared``, ``problem.share_submission``)
+        # is disabled: nobody but the author and the staff allowed there sees a submission.
+        # ``check_share`` is kept for upstream callers and has no effect.
+        from account.access import can_view_submission
+        return can_view_submission(user, self)
 
     class Meta:
         db_table = "submission"

@@ -17,7 +17,9 @@ from options.options import SysOptions
 from utils.api import APIView, validate_serializer, CSRFExemptAPIView
 from utils.captcha import Captcha
 from utils.shortcuts import rand_str, img2base64, datetime2str
+from audit.models import AuditKind, record as audit
 from ..decorators import login_required
+from ..tfa import check_code, generate_recovery_codes, mark_verified, requires_tfa
 from ..models import User, UserProfile, AdminType
 from ..serializers import (ApplyResetPasswordSerializer, ResetPasswordSerializer,
                            UserChangePasswordSerializer, UserLoginSerializer,
@@ -48,7 +50,13 @@ class UserProfileAPI(APIView):
                 show_real_name = True
         except User.DoesNotExist:
             return self.error("User does not exist")
-        return self.success(UserProfileSerializer(user.userprofile, show_real_name=show_real_name).data)
+        data = UserProfileSerializer(user.userprofile, show_real_name=show_real_name).data
+        if user.id != request.user.id and not request.user.is_super_admin():
+            # Another user's page: no per-problem results and no email (roadmap SEC-5)
+            data["acm_problems_status"] = {}
+            data["oi_problems_status"] = {}
+            data["user"].pop("email", None)
+        return self.success(data)
 
     @validate_serializer(EditUserProfileSerializer)
     @login_required
@@ -103,20 +111,27 @@ class TwoFactorAuthAPI(APIView):
 
         label = f"{SysOptions.website_name_shortcut}:{user.username}"
         image = qrcode.make(OtpAuth(token).to_uri("totp", label, SysOptions.website_name.replace(" ", "")))
-        return self.success(img2base64(image))
+        # The secret is also returned for apps where the QR code cannot be scanned
+        return self.success({"qrcode": img2base64(image), "secret": OtpAuth(token).encoded_secret})
 
     @login_required
     @validate_serializer(TwoFactorAuthCodeSerializer)
     def post(self, request):
         """
-        Open 2FA
+        Open 2FA. Returns the one-time recovery codes (only time they are shown).
         """
         code = request.data["code"]
         user = request.user
-        if OtpAuth(user.tfa_token).valid_totp(code):
+        if user.two_factor_auth:
+            return self.error("2FA is already turned on")
+        if user.tfa_token and OtpAuth(user.tfa_token).valid_totp(code):
             user.two_factor_auth = True
+            recovery_codes = generate_recovery_codes(user)
             user.save()
-            return self.success("Succeeded")
+            # This session just proved the second factor
+            mark_verified(request)
+            audit(request, AuditKind.TFA_ENABLED)
+            return self.success({"recovery_codes": recovery_codes})
         else:
             return self.error("Invalid code")
 
@@ -127,9 +142,14 @@ class TwoFactorAuthAPI(APIView):
         user = request.user
         if not user.two_factor_auth:
             return self.error("2FA is already turned off")
-        if OtpAuth(user.tfa_token).valid_totp(code):
+        if requires_tfa(user):
+            return self.error("Two-factor authentication is mandatory for your account")
+        ok, _ = check_code(user, code)
+        if ok:
             user.two_factor_auth = False
+            user.tfa_recovery_codes = []
             user.save()
+            audit(request, AuditKind.TFA_DISABLED)
             return self.success("Succeeded")
         else:
             return self.error("Invalid code")
@@ -165,24 +185,36 @@ class UserLoginAPI(APIView):
             if user.is_disabled:
                 return self.error("Your account has been disabled")
             if not user.two_factor_auth:
+                # Logged in, but the session is not 2FA-verified: profiles that require
+                # 2FA get "tfa-setup-required" on protected endpoints (account/tfa.py)
                 auth.login(request, user)
+                audit(request, AuditKind.LOGIN, {"tfa": False}, user=user)
                 return self.success("Succeeded")
 
             # `tfa_code` not in post data
-            if user.two_factor_auth and "tfa_code" not in data:
+            if user.two_factor_auth and not data.get("tfa_code"):
                 return self.error("tfa_required")
 
-            if OtpAuth(user.tfa_token).valid_totp(data["tfa_code"]):
+            ok, used_recovery = check_code(user, data["tfa_code"])
+            if ok:
                 auth.login(request, user)
+                mark_verified(request)
+                audit(request, AuditKind.LOGIN, {"tfa": True}, user=user)
+                if used_recovery:
+                    audit(request, AuditKind.TFA_RECOVERY_CODE_USED, {"left": len(user.tfa_recovery_codes)}, user=user)
                 return self.success("Succeeded")
             else:
+                audit(request, AuditKind.LOGIN_FAILED, {"reason": "tfa"}, user=user)
                 return self.error("Invalid two factor verification code")
         else:
+            audit(request, AuditKind.LOGIN_FAILED, {"username": data["username"][:64]})
             return self.error("Invalid username or password")
 
 
 class UserLogoutAPI(APIView):
     def get(self, request):
+        if request.user.is_authenticated:
+            audit(request, AuditKind.LOGOUT)
         auth.logout(request)
         return self.success()
 

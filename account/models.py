@@ -36,6 +36,8 @@ class User(AbstractBaseUser):
     auth_token = models.TextField(null=True)
     two_factor_auth = models.BooleanField(default=False)
     tfa_token = models.TextField(null=True)
+    # Hashed one-time recovery codes (account/tfa.py)
+    tfa_recovery_codes = JSONField(default=list)
     session_keys = JSONField(default=list)
     # open api key
     open_api = models.BooleanField(default=False)

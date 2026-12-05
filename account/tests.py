@@ -67,7 +67,7 @@ class DuplicateUserCheckAPITest(APITestCase):
 class TFARequiredCheckAPITest(APITestCase):
     def setUp(self):
         self.url = self.reverse("tfa_required_check")
-        self.create_user("test", "test123", login=False)
+        self.create_user("test", "test123", login=False, tfa=False)
 
     def test_not_required_tfa(self):
         resp = self.client.post(self.url, data={"username": "test"})
@@ -85,7 +85,7 @@ class TFARequiredCheckAPITest(APITestCase):
 class UserLoginAPITest(APITestCase):
     def setUp(self):
         self.username = self.password = "test"
-        self.user = self.create_user(username=self.username, password=self.password, login=False)
+        self.user = self.create_user(username=self.username, password=self.password, login=False, tfa=False)
         self.login_url = self.reverse("user_login_api")
 
     def _set_tfa(self):
@@ -264,7 +264,7 @@ class UserProfileAPITest(APITestCase):
 class TwoFactorAuthAPITest(APITestCase):
     def setUp(self):
         self.url = self.reverse("two_factor_auth_api")
-        self.create_user("test", "test123")
+        self.create_user("test", "test123", tfa=False)
 
     def _get_tfa_code(self):
         user = User.objects.first()
@@ -290,18 +290,18 @@ class TwoFactorAuthAPITest(APITestCase):
         user = User.objects.first()
         self.assertEqual(user.two_factor_auth, True)
 
-    def test_close_tfa_with_invalid_code(self):
+    def test_open_tfa_twice(self):
         self.test_open_tfa_with_correct_code()
         resp = self.client.post(self.url, data={"code": "000000"})
-        self.assertDictEqual(resp.data, {"error": "error", "data": "Invalid code"})
+        self.assertDictEqual(resp.data, {"error": "error", "data": "2FA is already turned on"})
 
-    def test_close_tfa_with_correct_code(self):
+    def test_close_tfa_is_refused_when_mandatory(self):
+        # Every profile requires 2FA (account/profiles.py, Capability.REQUIRE_2FA)
         self.test_open_tfa_with_correct_code()
         code = self._get_tfa_code()
         resp = self.client.put(self.url, data={"code": code})
-        self.assertSuccess(resp)
-        user = User.objects.first()
-        self.assertEqual(user.two_factor_auth, False)
+        self.assertFailed(resp, "Two-factor authentication is mandatory for your account")
+        self.assertEqual(User.objects.first().two_factor_auth, True)
 
 
 @mock.patch("account.views.oj.send_email_async.send")
@@ -372,7 +372,7 @@ class ResetPasswordAPITest(CaptchaTest):
 class UserChangeEmailAPITest(APITestCase):
     def setUp(self):
         self.url = self.reverse("user_change_email_api")
-        self.user = self.create_user("test", "test123")
+        self.user = self.create_user("test", "test123", tfa=False)
         self.new_mail = "test@oj.com"
         self.data = {"password": "test123", "new_email": self.new_mail}
 
@@ -401,7 +401,7 @@ class UserChangePasswordAPITest(APITestCase):
         self.username = "test_user"
         self.old_password = "testuserpassword"
         self.new_password = "new_password"
-        self.user = self.create_user(username=self.username, password=self.old_password, login=False)
+        self.user = self.create_user(username=self.username, password=self.old_password, login=False, tfa=False)
 
         self.data = {"old_password": self.old_password, "new_password": self.new_password}
 
@@ -501,7 +501,7 @@ class AdminUserTest(APITestCase):
     def setUp(self):
         self.user = self.create_super_admin(login=True)
         self.username = self.password = "test"
-        self.regular_user = self.create_user(username=self.username, password=self.password, login=False)
+        self.regular_user = self.create_user(username=self.username, password=self.password, login=False, tfa=False)
         self.url = self.reverse("user_admin_api")
         self.data = {"id": self.regular_user.id, "username": self.username, "real_name": "test_name",
                      "email": "test@qq.com", "admin_type": AdminType.REGULAR_USER,
@@ -537,22 +537,21 @@ class AdminUserTest(APITestCase):
 
     def test_edit_user_tfa(self):
         data = self.data
-        self.assertIsNone(self.regular_user.tfa_token)
+        # An admin cannot turn 2FA on (the user would not know the secret) ...
         data["two_factor_auth"] = True
         response = self.client.put(self.url, data=data)
         self.assertSuccess(response)
-        resp_data = response.data["data"]
-        # if `tfa_token` is None, a new value will be generated
-        self.assertTrue(resp_data["two_factor_auth"])
-        token = User.objects.get(id=self.regular_user.id).tfa_token
-        self.assertIsNotNone(token)
+        self.assertFalse(response.data["data"]["two_factor_auth"])
+        self.assertIsNone(User.objects.get(id=self.regular_user.id).tfa_token)
 
+        # ... but can turn it off (reset), which clears the secret
+        User.objects.filter(id=self.regular_user.id).update(two_factor_auth=True, tfa_token="abc")
+        data["two_factor_auth"] = False
         response = self.client.put(self.url, data=data)
         self.assertSuccess(response)
-        resp_data = response.data["data"]
-        # if `tfa_token` is not None, the value is not changed
-        self.assertTrue(resp_data["two_factor_auth"])
-        self.assertEqual(User.objects.get(id=self.regular_user.id).tfa_token, token)
+        user = User.objects.get(id=self.regular_user.id)
+        self.assertFalse(user.two_factor_auth)
+        self.assertIsNone(user.tfa_token)
 
     def test_edit_user_openapi(self):
         data = self.data

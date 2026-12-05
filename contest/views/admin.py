@@ -8,6 +8,7 @@ from django.http import FileResponse
 
 from account.decorators import check_contest_permission, ensure_created_by
 from account.models import User
+from audit.models import AuditKind, record as audit
 from submission.models import Submission, JudgeStatus
 from utils.api import APIView, validate_serializer
 from utils.cache import cache
@@ -233,6 +234,7 @@ class DownloadContestSubmissions(APIView):
             return self.error("Contest does not exist")
 
         exclude_admin = request.GET.get("exclude_admin") == "1"
+        audit(request, AuditKind.CONTEST_SUBMISSIONS_DOWNLOADED, {"contest_id": contest.id})
         zip_path = self._dump_submissions(contest, exclude_admin)
         delete_files.send_with_options(args=(zip_path,), delay=300_000)
         resp = FileResponse(open(zip_path, "rb"))

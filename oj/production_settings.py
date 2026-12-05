@@ -13,7 +13,9 @@ DATABASES = {
 
 REDIS_CONF = {
     "host": get_env("REDIS_HOST", "oj-redis"),
-    "port": get_env("REDIS_PORT", "6379")
+    "port": get_env("REDIS_PORT", "6379"),
+    # Required in the all-in-one image: submitted programs run in the same container
+    "password": get_env("REDIS_PASSWORD", "")
 }
 
 DEBUG = False

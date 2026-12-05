@@ -33,6 +33,9 @@ class Capability(object):
     COPY_PASTE = "copy_paste"
     # Can create users of the profiles listed in Profile.can_create
     CREATE_USERS = "create_users"
+    # Must have two-factor authentication, and a 2FA-verified session, to see
+    # submissions and results (outside contests) and to use the admin panel (account/tfa.py)
+    REQUIRE_2FA = "require_2fa"
 
 
 class ProfileKey(object):
@@ -87,16 +90,18 @@ _ALL_REGULAR = frozenset({ProfileKey.STUDENT, ProfileKey.COMPETITOR})
 
 PROFILES = {p.key: p for p in [
     Profile(key=ProfileKey.ADMIN, label="Admin", admin_type=AdminType.SUPER_ADMIN,
-            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS}),
+            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS, Capability.REQUIRE_2FA}),
             can_create=frozenset({ProfileKey.ADMIN, ProfileKey.PROFESSOR}) | _ALL_REGULAR),
     Profile(key=ProfileKey.PROFESSOR, label="Professor", admin_type=AdminType.ADMIN,
-            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS}),
+            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS, Capability.REQUIRE_2FA}),
             can_create=_ALL_REGULAR),
-    Profile(key=ProfileKey.STUDENT, label="Student", admin_type=AdminType.REGULAR_USER),
+    Profile(key=ProfileKey.STUDENT, label="Student", admin_type=AdminType.REGULAR_USER,
+            capabilities=frozenset({Capability.REQUIRE_2FA})),
     # Competitors train for ICPC: only languages tagged "icpc" in judge/languages.py
     # (C, C++, Java, Python3/PyPy). Golang and JavaScript are not ICPC languages.
+    # 2FA is required outside contests too; inside a contest it never is (account/tfa.py).
     Profile(key=ProfileKey.COMPETITOR, label="Competitor", admin_type=AdminType.REGULAR_USER,
-            capabilities=frozenset({Capability.COPY_PASTE}),
+            capabilities=frozenset({Capability.COPY_PASTE, Capability.REQUIRE_2FA}),
             language_tags=frozenset({LanguageTag.ICPC})),
 ]}
 

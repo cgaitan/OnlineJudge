@@ -5,6 +5,7 @@ from django.utils.deprecation import MiddlewareMixin
 
 from utils.api import JSONResponse
 from account.models import User
+from account.tfa import tfa_error, tfa_error_response
 
 
 class APITokenAuthMiddleware(MiddlewareMixin):
@@ -39,6 +40,10 @@ class AdminRoleRequiredMiddleware(MiddlewareMixin):
         if path.startswith("/admin/") or path.startswith("/api/admin/"):
             if not (request.user.is_authenticated and request.user.is_admin_role()):
                 return JSONResponse.response({"error": "login-required", "data": "Please login in first"})
+            # The whole admin panel needs a 2FA-verified session (account/tfa.py)
+            error = tfa_error(request)
+            if error:
+                return tfa_error_response(error)
 
 
 class LogSqlMiddleware(MiddlewareMixin):

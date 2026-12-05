@@ -11,7 +11,9 @@ from submission.models import Submission
 from utils.api import APIView, validate_serializer
 from utils.shortcuts import rand_str
 
+from audit.models import AuditKind, record as audit
 from ..decorators import super_admin_required, admin_role_required
+from ..tfa import reset_tfa
 from ..models import AdminType, User, UserProfile
 from ..profiles import PROFILES, Capability, get_profile, profile_for_legacy
 from ..serializers import EditUserSerializer, UserAdminSerializer, GenerateUserSerializer
@@ -89,16 +91,15 @@ class UserAdminAPI(APIView):
             user.open_api_appkey = None
         user.open_api = data["open_api"]
 
-        if data["two_factor_auth"]:
-            # Avoid reset user tfa_token after saving changes
-            if not user.two_factor_auth:
-                user.tfa_token = rand_str()
-        else:
-            user.tfa_token = None
-
-        user.two_factor_auth = data["two_factor_auth"]
+        # An admin can only turn 2FA off (reset), never on: upstream turned it on with a
+        # random secret nobody knew, which locked the user out.
+        tfa_reset = user.two_factor_auth and not data["two_factor_auth"]
+        if tfa_reset:
+            reset_tfa(user)
 
         user.save()
+        if tfa_reset:
+            audit(request, AuditKind.TFA_RESET, {"user_id": user.id, "username": user.username})
         if pre_username != user.username:
             Submission.objects.filter(username=pre_username).update(username=user.username)
 
@@ -245,6 +246,28 @@ class CreateUserAPI(APIView):
         except IntegrityError:
             return self.error("Username or email already exists")
         return self.success(UserAdminSerializer(user).data)
+
+
+class ResetTFAAPI(APIView):
+    @admin_role_required
+    def post(self, request):
+        """
+        Reset a user's 2FA (lost phone): the user logs in with the password and sets it up
+        again. Super admins: anyone but themselves; professors: regular users only
+        (their group's students once groups exist). Logs the user out everywhere.
+        """
+        try:
+            user = User.objects.get(id=request.data.get("id"))
+        except (User.DoesNotExist, ValueError, TypeError):
+            return self.error("User does not exist")
+        if user.id == request.user.id:
+            return self.error("You cannot reset your own 2FA")
+        if not request.user.is_super_admin() and user.admin_type != AdminType.REGULAR_USER:
+            return self.error("User does not exist")
+        reset_tfa(user)
+        user.save()
+        audit(request, AuditKind.TFA_RESET, {"user_id": user.id, "username": user.username})
+        return self.success()
 
 
 class ProfileListAPI(APIView):
