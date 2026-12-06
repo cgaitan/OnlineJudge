@@ -8,7 +8,8 @@ from django.db.models import Q
 from django.http import FileResponse
 from django.utils.timezone import now
 
-from account.access import manageable_groups, professor_group_ids
+from account.access import is_contest_participant, manageable_groups, professor_group_ids
+from account.single_session import reset_sessions
 from account.decorators import check_contest_permission, ensure_created_by
 from account.models import User
 from audit.models import AuditKind, record as audit
@@ -44,6 +45,9 @@ def pop_activity_fields(data, user):
     shuffle = data.pop("shuffle_problems", None)
     if shuffle is not None:
         fields["shuffle_problems"] = shuffle
+    team_mode = data.pop("team_mode", None)
+    if team_mode is not None:
+        fields["team_mode"] = team_mode
     groups = None
     if group_ids is not None:
         wanted = set(group_ids)
@@ -79,6 +83,8 @@ class ContestAPI(APIView):
             data["password"] = None
         if not kind.allows_shuffle:
             fields["shuffle_problems"] = False
+        if not kind.allows_teams:
+            fields["team_mode"] = False
         data.update(fields)
         contest = Contest.objects.create(**data)
         if groups is not None:
@@ -115,6 +121,11 @@ class ContestAPI(APIView):
             data["password"] = None
         if "shuffle_problems" in fields and not kind.allows_shuffle:
             fields["shuffle_problems"] = False
+        if "team_mode" in fields and not kind.allows_teams:
+            fields["team_mode"] = False
+        if "team_mode" in fields and fields["team_mode"] != contest.team_mode:
+            # Scoreboard rows change between individual and team mode
+            cache.delete(f"{CacheKey.contest_rank_cache}:{contest.id}")
         if not contest.real_time_rank and data.get("real_time_rank"):
             cache_key = f"{CacheKey.contest_rank_cache}:{contest.id}"
             cache.delete(cache_key)
@@ -336,3 +347,86 @@ class ActivityPrintSheetsAPI(APIView):
             participants.append((user, access_code, result_codes, problem_order(contest, user, problems)))
         audit(request, AuditKind.ACTIVITY_SHEETS_PRINTED, {"contest_id": contest.id, "count": len(participants)})
         return self.success({"html": sheet_html(contest, participants), "count": len(participants)})
+
+
+class ActivitySessionResetAPI(APIView):
+    """
+    The activity's admins close a student's sessions (roadmap OPS-3), so the student can
+    log in again from another computer or team. Only students who take part in the activity.
+    """
+
+    def post(self, request):
+        try:
+            contest = Contest.objects.get(id=request.data.get("contest_id"), visible=True)
+        except (Contest.DoesNotExist, ValueError, TypeError):
+            return self.error("Contest does not exist")
+        if not request.user.is_contest_admin(contest):
+            return self.error("Contest does not exist")
+        username = (request.data.get("username") or "").strip().lower()
+        try:
+            target = User.objects.get(username=username)
+        except User.DoesNotExist:
+            return self.error("User does not exist")
+        if not is_contest_participant(target, contest) or target.is_contest_admin(contest):
+            return self.error(f"{username} does not take part in this activity as a student")
+        closed = reset_sessions(target)
+        audit(request, AuditKind.SESSION_RESET, {"contest_id": contest.id, "target_id": target.id,
+                                                 "count": closed})
+        return self.success({"closed": closed})
+
+
+class ActivityIpReportAPI(APIView):
+    """
+    Submissions by IP for one activity (roadmap OPS-4). One row per IP: the students who
+    sent from it and how many submissions. An IP used by two or more students is flagged.
+    ``download_csv=1`` returns the same rows as CSV. Only the activity's admins.
+    """
+
+    def get(self, request):
+        try:
+            contest = Contest.objects.get(id=request.GET.get("contest_id"))
+        except (Contest.DoesNotExist, ValueError, TypeError):
+            return self.error("Contest does not exist")
+        if not request.user.is_contest_admin(contest):
+            return self.error("Contest does not exist")
+        rows = build_ip_report(contest)
+        audit(request, AuditKind.ACTIVITY_IP_REPORT, {"contest_id": contest.id, "rows": len(rows),
+                                                      "csv": bool(request.GET.get("download_csv"))})
+        if request.GET.get("download_csv"):
+            return ip_report_csv(contest, rows)
+        return self.success(rows)
+
+
+def build_ip_report(contest):
+    per_ip = {}
+    submissions = Submission.objects.filter(contest_id=contest.id, ip__isnull=False)\
+        .values_list("ip", "user_id", "username")
+    for ip, user_id, username in submissions:
+        entry = per_ip.setdefault(ip, {"ip": ip, "submissions": 0, "users": {}})
+        entry["submissions"] += 1
+        entry["users"][user_id] = username
+    rows = []
+    for entry in per_ip.values():
+        usernames = sorted(entry["users"].values())
+        rows.append({
+            "ip": entry["ip"],
+            "submissions": entry["submissions"],
+            "user_count": len(usernames),
+            "users": usernames,
+            "flagged": len(usernames) > 1,
+        })
+    rows.sort(key=lambda r: (-r["user_count"], -r["submissions"], r["ip"]))
+    return rows
+
+
+def ip_report_csv(contest, rows):
+    import csv
+    from django.http import HttpResponse
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = f"attachment; filename=activity-{contest.id}-ip-report.csv"
+    writer = csv.writer(response)
+    writer.writerow(["IP", "Submissions", "Students", "Flagged", "Usernames"])
+    for row in rows:
+        writer.writerow([row["ip"], row["submissions"], row["user_count"],
+                         "yes" if row["flagged"] else "no", ";".join(row["users"])])
+    return response

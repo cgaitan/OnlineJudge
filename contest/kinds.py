@@ -39,18 +39,22 @@ class Kind:
     requires_access_code: bool
     # Viewing own results while running needs one of 3 short codes (ACT-6b)
     result_codes: bool
+    # One connection per user while the activity runs (OPS-3, account/single_session.py)
+    single_session: bool
+    # Team mode can be switched on (OPS-2); teams only make sense with a scoreboard
+    allows_teams: bool
 
 
 KINDS = {k.key: k for k in [
     Kind(key=ActivityKind.CONTEST, label="Contest", scoreboard=True, requires_2fa=False,
          requires_groups=False, hides_statements=False, allows_shuffle=False,
-         requires_access_code=False, result_codes=False),
+         requires_access_code=False, result_codes=False, single_session=False, allows_teams=True),
     Kind(key=ActivityKind.WORKSHOP, label="Workshop", scoreboard=False, requires_2fa=True,
          requires_groups=True, hides_statements=False, allows_shuffle=True,
-         requires_access_code=False, result_codes=False),
+         requires_access_code=False, result_codes=False, single_session=False, allows_teams=False),
     Kind(key=ActivityKind.EXAM, label="Exam", scoreboard=False, requires_2fa=True,
          requires_groups=True, hides_statements=True, allows_shuffle=True,
-         requires_access_code=True, result_codes=True),
+         requires_access_code=True, result_codes=True, single_session=True, allows_teams=False),
 ]}
 
 KIND_CHOICES = list(KINDS.keys())

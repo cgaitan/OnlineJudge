@@ -13,11 +13,12 @@ from otpauth import OtpAuth
 
 from problem.models import Problem
 from options.options import SysOptions
-from utils.api import APIView, validate_serializer, CSRFExemptAPIView
+from utils.api import APIView, validate_serializer, CSRFExemptAPIView, JSONResponse
 from utils.captcha import Captcha
 from utils.shortcuts import rand_str, img2base64, datetime2str
 from audit.models import AuditKind, record as audit
 from ..decorators import login_required
+from ..single_session import check_login_allowed, close_other_sessions
 from ..tfa import check_code, generate_recovery_codes, mark_verified, requires_tfa
 from ..models import User, UserProfile
 from ..serializers import (ApplyResetPasswordSerializer, ResetPasswordSerializer,
@@ -186,7 +187,12 @@ class UserLoginAPI(APIView):
             if not user.two_factor_auth:
                 # Logged in, but the session is not 2FA-verified: profiles that require
                 # 2FA get "tfa-setup-required" on protected endpoints (account/tfa.py)
+                error_code, message = check_login_allowed(user)
+                if error_code:
+                    audit(request, AuditKind.SESSION_REFUSED, {"reason": error_code}, user=user)
+                    return JSONResponse.response({"error": error_code, "data": message})
                 auth.login(request, user)
+                close_other_sessions(request, user)
                 audit(request, AuditKind.LOGIN, {"tfa": False}, user=user)
                 return self.success("Succeeded")
 
@@ -196,8 +202,13 @@ class UserLoginAPI(APIView):
 
             ok, used_recovery = check_code(user, data["tfa_code"])
             if ok:
+                error_code, message = check_login_allowed(user)
+                if error_code:
+                    audit(request, AuditKind.SESSION_REFUSED, {"reason": error_code}, user=user)
+                    return JSONResponse.response({"error": error_code, "data": message})
                 auth.login(request, user)
                 mark_verified(request)
+                close_other_sessions(request, user)
                 audit(request, AuditKind.LOGIN, {"tfa": True}, user=user)
                 if used_recovery:
                     audit(request, AuditKind.TFA_RECOVERY_CODE_USED, {"left": len(user.tfa_recovery_codes)}, user=user)

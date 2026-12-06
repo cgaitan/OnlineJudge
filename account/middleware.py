@@ -6,6 +6,7 @@ from django.utils.deprecation import MiddlewareMixin
 from utils.api import JSONResponse
 from account.models import User
 from account.tfa import tfa_error, tfa_error_response
+from account.single_session import replaced_response_for
 
 
 class APITokenAuthMiddleware(MiddlewareMixin):
@@ -18,6 +19,24 @@ class APITokenAuthMiddleware(MiddlewareMixin):
                 request.auth_method = "api_key"
             except User.DoesNotExist:
                 pass
+
+
+class ReplacedSessionMiddleware(MiddlewareMixin):
+    """
+    A browser whose session was closed by a newer login (account/single_session.py) gets
+    ``session-replaced`` on its next request, so the page can say why. The login call
+    itself is never blocked, otherwise the user could not log in again.
+    """
+    EXEMPT_PATHS = ("/api/login",)
+
+    def process_request(self, request):
+        if request.user.is_authenticated or request.path_info.rstrip("/") in self.EXEMPT_PATHS:
+            return None
+        replaced = replaced_response_for(request)
+        if replaced:
+            code, message = replaced
+            return JSONResponse.response({"error": code, "data": message})
+        return None
 
 
 class SessionRecordMiddleware(MiddlewareMixin):

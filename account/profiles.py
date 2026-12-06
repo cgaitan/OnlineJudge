@@ -38,6 +38,9 @@ class Capability(object):
     REQUIRE_2FA = "require_2fa"
     # Can create groups and manage their members (group/)
     MANAGE_GROUPS = "manage_groups"
+    # One connection at a time: a new login closes the others (account/single_session.py, OPS-3).
+    # No profile has it by default; exams always require it (contest/kinds.py).
+    SINGLE_SESSION = "single_session"
 
 
 class ProfileKey(object):

@@ -11,6 +11,7 @@ class ActivityFieldsSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=KIND_CHOICES, required=False)
     participant_group_ids = serializers.ListField(child=serializers.IntegerField(), required=False)
     shuffle_problems = serializers.BooleanField(required=False)
+    team_mode = serializers.BooleanField(required=False)
 
 
 class CreateConetestSeriaizer(ActivityFieldsSerializer):
@@ -80,6 +81,13 @@ class ContestPasswordVerifySerializer(serializers.Serializer):
     password = serializers.CharField(max_length=30, required=True)
 
 
+def rank_user(rank, is_contest_admin):
+    """A student's row shows the student; a team's row (team mode, OPS-2) shows the team name."""
+    if rank.user_id is None:
+        return {"id": None, "username": rank.team.name, "real_name": "", "is_team": True}
+    return UsernameSerializer(rank.user, need_real_name=is_contest_admin).data
+
+
 class ACMContestRankSerializer(serializers.ModelSerializer):
     user = serializers.SerializerMethodField()
 
@@ -92,7 +100,7 @@ class ACMContestRankSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
 
     def get_user(self, obj):
-        return UsernameSerializer(obj.user, need_real_name=self.is_contest_admin).data
+        return rank_user(obj, self.is_contest_admin)
 
 
 class OIContestRankSerializer(serializers.ModelSerializer):
@@ -107,7 +115,7 @@ class OIContestRankSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
 
     def get_user(self, obj):
-        return UsernameSerializer(obj.user, need_real_name=self.is_contest_admin).data
+        return rank_user(obj, self.is_contest_admin)
 
 
 class ACMContesHelperSerializer(serializers.Serializer):

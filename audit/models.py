@@ -21,7 +21,9 @@ class AuditKind:
     TFA_DISABLED = "tfa_disabled"
     TFA_RESET = "tfa_reset"
     TFA_RECOVERY_CODE_USED = "tfa_recovery_code_used"
-    SESSION_DELETED = "session_deleted"
+    SESSION_DELETED = "session_deleted"            # other sessions closed by a login (count only)
+    SESSION_REFUSED = "session_refused"            # a login refused during an exam (reason only)
+    SESSION_RESET = "session_reset"                # an activity admin closed a student's sessions (ids and count)
     SUBMISSION_VIEWED = "submission_viewed"       # by someone who is not its author
     TEST_CASE_DOWNLOADED = "test_case_downloaded"
     PROBLEM_EXPORTED = "problem_exported"
@@ -31,6 +33,9 @@ class AuditKind:
     GROUP_SUBMISSIONS_VIEWED = "group_submissions_viewed"  # a professor listed a group's submissions
     ACTIVITY_SHEETS_PRINTED = "activity_sheets_printed"  # exam sheets with new codes (ids and counts only)
     ACTIVITY_CODE_CHECKED = "activity_code_checked"      # access or result code tried (ok or not, no code)
+    CLARIFICATION_ANSWERED = "clarification_answered"    # ids and visibility only, never the text
+    TEAM_CHANGED = "team_changed"                        # create, rename, members (ids only)
+    ACTIVITY_IP_REPORT = "activity_ip_report"            # an admin downloaded or opened the IP report
 
 
 class AuditEvent(models.Model):

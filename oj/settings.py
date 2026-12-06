@@ -52,6 +52,8 @@ LOCAL_APPS = [
     'judge',
     'audit',
     'group',
+    'clarification',
+    'team',
 ]
 
 INSTALLED_APPS = VENDOR_APPS + LOCAL_APPS
@@ -65,6 +67,7 @@ MIDDLEWARE = (
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'account.middleware.ReplacedSessionMiddleware',
     'account.middleware.AdminRoleRequiredMiddleware',
     'account.middleware.SessionRecordMiddleware',
     # 'account.middleware.LogSqlMiddleware',

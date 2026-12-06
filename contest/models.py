@@ -1,5 +1,6 @@
 from utils.constants import ContestRuleType  # noqa
 from django.db import models
+from django.db.models import Q
 from django.utils.timezone import now
 from utils.models import JSONField
 
@@ -31,6 +32,8 @@ class Contest(models.Model):
     participant_groups = models.ManyToManyField("group.Group", blank=True, related_name="activities")
     # Problem order per student (ACT-5); only kinds with allows_shuffle use it
     shuffle_problems = models.BooleanField(default=False)
+    # Teams of 2-3 students score together (roadmap OPS-2); only kinds with allows_teams
+    team_mode = models.BooleanField(default=False)
 
     @property
     def status(self):
@@ -89,12 +92,24 @@ class ActivityParticipant(models.Model):
 
 
 class AbstractContestRank(models.Model):
-    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    # A rank row is either a student's (user) or, in team mode, a team's (team). OPS-2
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.CASCADE)
+    team = models.ForeignKey("team.Team", null=True, blank=True, on_delete=models.CASCADE)
     contest = models.ForeignKey(Contest, on_delete=models.CASCADE)
     submission_number = models.IntegerField(default=0)
 
     class Meta:
         abstract = True
+
+
+def rank_constraints(prefix):
+    """One row per student (individual) and one per team (team mode) and activity."""
+    return [
+        models.UniqueConstraint(fields=["user", "contest"], condition=Q(team__isnull=True),
+                                name=f"{prefix}_user_contest"),
+        models.UniqueConstraint(fields=["team", "contest"], condition=Q(team__isnull=False),
+                                name=f"{prefix}_team_contest"),
+    ]
 
 
 class ACMContestRank(AbstractContestRank):
@@ -107,7 +122,7 @@ class ACMContestRank(AbstractContestRank):
 
     class Meta:
         db_table = "acm_contest_rank"
-        unique_together = (("user", "contest"),)
+        constraints = rank_constraints("acm_rank")
 
 
 class OIContestRank(AbstractContestRank):
@@ -118,7 +133,7 @@ class OIContestRank(AbstractContestRank):
 
     class Meta:
         db_table = "oi_contest_rank"
-        unique_together = (("user", "contest"),)
+        constraints = rank_constraints("oi_rank")
 
 
 class ContestAnnouncement(models.Model):

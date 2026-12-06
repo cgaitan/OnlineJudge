@@ -11,6 +11,9 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('submission', '0006_auto_20170830_1154'),
+        # Points the field at contest.Contest: the contest model must exist before this runs
+        # (found when the test database was built from scratch, 2026-12-06)
+        ('contest', '0001_initial'),
     ]
 
     operations = [

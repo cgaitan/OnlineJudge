@@ -173,16 +173,18 @@ class ExamResultCodeAPI(APIView):
 
 class ContestRankAPI(APIView):
     def get_rank(self):
-        if self.contest.rule_type == ContestRuleType.ACM:
-            return ACMContestRank.objects.filter(contest=self.contest,
-                                                 user__admin_type=AdminType.REGULAR_USER,
-                                                 user__is_disabled=False).\
-                select_related("user").order_by("-accepted_number", "total_time")
+        # Team mode: one row per team (team set); otherwise one row per student (team NULL) (OPS-2)
+        if self.contest.team_mode:
+            base = dict(contest=self.contest, team__isnull=False)
+            related = "team"
         else:
-            return OIContestRank.objects.filter(contest=self.contest,
-                                                user__admin_type=AdminType.REGULAR_USER,
-                                                user__is_disabled=False). \
-                select_related("user").order_by("-total_score")
+            base = dict(contest=self.contest, team__isnull=True, user__admin_type=AdminType.REGULAR_USER,
+                        user__is_disabled=False)
+            related = "user"
+        if self.contest.rule_type == ContestRuleType.ACM:
+            return ACMContestRank.objects.filter(**base).select_related(related)                .order_by("-accepted_number", "total_time")
+        else:
+            return OIContestRank.objects.filter(**base).select_related(related).order_by("-total_score")
 
     def column_string(self, n):
         string = ""

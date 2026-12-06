@@ -38,6 +38,9 @@ class Submission(models.Model):
     # {time_cost: "", memory_cost: "", err_info: "", score: 0}
     statistic_info = JSONField(default=dict)
     ip = models.TextField(null=True)
+    # Team of the author when the activity is in team mode (roadmap OPS-2); None otherwise
+    team = models.ForeignKey("team.Team", null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name="submissions")
 
     def check_user_permission(self, user, check_share=True):
         # Rules live in account/access.py. Sharing (``shared``, ``problem.share_submission``)

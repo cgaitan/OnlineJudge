@@ -1,8 +1,9 @@
-from account.access import is_submission_reviewer, visible_submissions
+from account.access import is_submission_reviewer, user_team_ids, visible_submissions
 from account.decorators import login_required, check_contest_permission
 from account.tfa import contest_tfa_response, tfa_error, tfa_error_response
 from audit.models import AuditKind, record as audit
 from contest.models import ContestStatus
+from team.models import TeamMember
 from judge.languages import is_language_allowed
 from judge.tasks import judge_task
 from options.options import SysOptions
@@ -12,6 +13,8 @@ from utils.api import APIView, validate_serializer
 from utils.cache import cache
 from utils.captcha import Captcha
 from utils.throttling import TokenBucket
+from django.db.models import Q
+
 from ..models import Submission
 from ..serializers import (CreateSubmissionSerializer, SubmissionModelSerializer,
                            ShareSubmissionSerializer)
@@ -72,13 +75,21 @@ class SubmissionAPI(APIView):
         # Per-profile language policy (account/profiles.py), e.g. competitors get ICPC languages only
         if not is_language_allowed(request.user, data["language"]):
             return self.error("%s is not allowed for your user profile" % data["language"])
+        # Team mode (OPS-2): a student submits as a member of their team; the team's rank counts it
+        team_id = None
+        if data.get("contest_id") and self.contest.team_mode and not request.user.is_contest_admin(self.contest):
+            membership = TeamMember.objects.filter(contest_id=self.contest.id, user_id=request.user.id).first()
+            if membership is None:
+                return self.error("Join a team of this activity before submitting")
+            team_id = membership.team_id
         submission = Submission.objects.create(user_id=request.user.id,
                                                username=request.user.username,
                                                language=data["language"],
                                                code=data["code"],
                                                problem_id=problem.id,
                                                ip=request.session["ip"],
-                                               contest_id=data.get("contest_id"))
+                                               contest_id=data.get("contest_id"),
+                                               team_id=team_id)
         # use this for debug
         # JudgeDispatcher(submission.id, problem.id).judge()
         judge_task.send(submission.id, problem.id)
@@ -197,7 +208,9 @@ class ContestSubmissionListAPI(APIView):
             submissions = submissions.filter(create_time__gte=contest.start_time)
 
         if not is_contest_admin:
-            submissions = submissions.filter(user_id=request.user.id)
+            # Own submissions, and the team's (teammates see each other's in the activity, OPS-2)
+            submissions = submissions.filter(Q(user_id=request.user.id) |
+                                             Q(team_id__in=user_team_ids(request.user, contest)))
 
         data = self.paginate_data(request, submissions)
         data["results"] = SubmissionListSerializer(data["results"], many=True, user=request.user).data

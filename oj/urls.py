@@ -17,6 +17,9 @@ urlpatterns = [
     url(r"^api/admin/", include("submission.urls.admin")),
     url(r"^api/admin/", include("utils.urls")),
     url(r"^api/admin/", include("audit.urls.admin")),
+    url(r"^api/", include("clarification.urls")),
+    url(r"^api/", include("team.urls.oj")),
+    url(r"^api/admin/", include("team.urls.admin")),
     url(r"^api/", include("group.urls.oj")),
     url(r"^api/admin/", include("group.urls.admin")),
 ]

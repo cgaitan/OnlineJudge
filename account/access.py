@@ -10,7 +10,9 @@ Rules (see .ai/tasks/ROADMAP.md, Phase 0 and Phase 1):
   - the super admin (each such read is audited);
   - the admins of the contest it was made in;
   - a professor of a group the author belongs to or belonged to, for practice
-    submissions only (history is kept when a student leaves the group).
+    submissions only (history is kept when a student leaves the group);
+  - a member of the author's team, inside that activity (roadmap OPS-2, the one
+    exception to "nobody else").
   Nobody else. Sharing is disabled.
 - A problem source (statement while hidden, test cases, export, copy) is visible to:
   - the super admin;
@@ -18,6 +20,8 @@ Rules (see .ai/tasks/ROADMAP.md, Phase 0 and Phase 1):
   - for a group bank problem, the professors of that group;
   - for a public problem, whoever manages it, or any professor when it is visible in
     the public repository (the source of copies, never of a contest problem).
+- Clarifications (OPS-1): the activity's admins see all; a participant sees their own
+  questions and the public answers. Nothing else.
 - Groups: a group is visible to its active members and to the super admin; it is
   managed by its active professors and the super admin.
 - The public repository is a problem with no contest and no group (``PUBLIC_PROBLEM_Q``).
@@ -95,6 +99,17 @@ def supervised_student_ids(user):
 
 # ---------- submissions ----------
 
+def user_team_ids(user, contest=None):
+    """Ids of the teams ``user`` is a member of (in ``contest`` when given)."""
+    if not _is_authenticated(user):
+        return []
+    from team.models import TeamMember
+    members = TeamMember.objects.filter(user_id=user.id)
+    if contest is not None:
+        members = members.filter(contest_id=contest.id)
+    return list(members.values_list("team_id", flat=True))
+
+
 def submission_q(user):
     """Q filter for Submission rows ``user`` may see (code and verdict)."""
     if not _is_authenticated(user):
@@ -105,6 +120,9 @@ def submission_q(user):
     students = supervised_student_ids(user)
     if students:
         q |= Q(user_id__in=students, contest__isnull=True)
+    teams = user_team_ids(user)
+    if teams:
+        q |= Q(team_id__in=teams)
     return q
 
 
@@ -118,6 +136,8 @@ def can_view_submission(user, submission):
     if not _is_authenticated(user):
         return False
     if submission.user_id == user.id or user.is_super_admin():
+        return True
+    if submission.team_id is not None and submission.team_id in user_team_ids(user):
         return True
     if submission.contest_id is not None:
         return submission.contest.created_by_id == user.id
@@ -223,3 +243,20 @@ def visible_contests(user, queryset=None):
     if ids:
         q |= Q(id__in=Contest.participant_groups.through.objects.filter(group_id__in=ids).values("contest_id"))
     return queryset.filter(q).distinct()
+
+
+# ---------- clarifications (OPS-1) ----------
+
+def visible_clarifications(user, contest, queryset=None):
+    """
+    Clarifications of ``contest`` that ``user`` may see. Admins of the activity see all of
+    them. A participant sees the questions they asked (answered or not) and the answers
+    the admin made public. A private answer never reaches another participant.
+    """
+    from clarification.models import Clarification
+    queryset = Clarification.objects.filter(contest_id=contest.id) if queryset is None else queryset
+    if not _is_authenticated(user):
+        return queryset.none()
+    if user.is_contest_admin(contest):
+        return queryset
+    return queryset.filter(Q(author_id=user.id) | (Q(is_public=True) & ~Q(answer="")))

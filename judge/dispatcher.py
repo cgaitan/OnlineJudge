@@ -332,8 +332,16 @@ class JudgeDispatcher(DispatcherBase):
         if self.contest.rule_type == ContestRuleType.OI or self.contest.real_time_rank:
             cache.delete(f"{CacheKey.contest_rank_cache}:{self.contest.id}")
 
+        # Team mode (OPS-2): the rank row is the team's; a submission outside a team counts for nobody
+        if self.contest.team_mode:
+            if self.submission.team_id is None:
+                return
+            owner = {"team_id": self.submission.team_id}
+        else:
+            owner = {"user_id": self.submission.user_id}
+
         def get_rank(model):
-            return model.objects.select_for_update().get(user_id=self.submission.user_id, contest=self.contest)
+            return model.objects.select_for_update().get(contest=self.contest, **owner)
 
         if self.contest.rule_type == ContestRuleType.ACM:
             model = ACMContestRank
@@ -346,7 +354,7 @@ class JudgeDispatcher(DispatcherBase):
             rank = get_rank(model)
         except model.DoesNotExist:
             try:
-                model.objects.create(user_id=self.submission.user_id, contest=self.contest)
+                model.objects.create(contest=self.contest, **owner)
                 rank = get_rank(model)
             except IntegrityError:
                 rank = get_rank(model)
