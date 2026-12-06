@@ -1,4 +1,6 @@
 from utils.constants import ContestRuleType  # noqa
+from datetime import timedelta
+
 from django.db import models
 from django.db.models import Q
 from django.utils.timezone import now
@@ -34,6 +36,18 @@ class Contest(models.Model):
     shuffle_problems = models.BooleanField(default=False)
     # Teams of 2-3 students score together (roadmap OPS-2); only kinds with allows_teams
     team_mode = models.BooleanField(default=False)
+    # Task 0011: ACM practice/activity feedback. True = students see the first failed test case
+    # (number, verdict, time, memory) of their own ACM submission; False = only the verdict.
+    show_failed_case = models.BooleanField(default=False)
+    # Task 0011 (roadmap board freeze): the scoreboard stops moving this many minutes before
+    # the end for everybody but the activity's admins. None = no freeze.
+    freeze_minutes = models.IntegerField(null=True, blank=True)
+
+    @property
+    def freeze_at(self):
+        if not self.freeze_minutes or self.freeze_minutes <= 0:
+            return None
+        return self.end_time - timedelta(minutes=self.freeze_minutes)
 
     @property
     def status(self):

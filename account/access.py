@@ -140,7 +140,9 @@ def can_view_submission(user, submission):
     if submission.team_id is not None and submission.team_id in user_team_ids(user):
         return True
     if submission.contest_id is not None:
-        return submission.contest.created_by_id == user.id
+        # Creator, super admin and the professors of the activity's groups (task 0011: a professor
+        # sees the failed attempts of the group in an activity, not only in the creator's contest)
+        return user.is_contest_admin(submission.contest)
     return submission.user_id in supervised_student_ids(user)
 
 

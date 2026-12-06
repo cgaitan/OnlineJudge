@@ -12,6 +12,9 @@ class ActivityFieldsSerializer(serializers.Serializer):
     participant_group_ids = serializers.ListField(child=serializers.IntegerField(), required=False)
     shuffle_problems = serializers.BooleanField(required=False)
     team_mode = serializers.BooleanField(required=False)
+    # Task 0011: failed test case for ACM submissions, and board freeze N minutes before the end
+    show_failed_case = serializers.BooleanField(required=False)
+    freeze_minutes = serializers.IntegerField(required=False, allow_null=True, min_value=0, max_value=10080)
 
 
 class CreateConetestSeriaizer(ActivityFieldsSerializer):

@@ -19,6 +19,7 @@ from ..models import Submission
 from ..serializers import (CreateSubmissionSerializer, SubmissionModelSerializer,
                            ShareSubmissionSerializer)
 from ..serializers import SubmissionSafeModelSerializer, SubmissionListSerializer
+from ..failed_case import failed_case_info
 
 
 class SubmissionAPI(APIView):
@@ -125,6 +126,11 @@ class SubmissionAPI(APIView):
             submission_data = SubmissionModelSerializer(submission).data
         else:
             submission_data = SubmissionSafeModelSerializer(submission).data
+            # ACM: the first failed case only, when the activity allows it (task 0011)
+            if submission.problem.rule_type == ProblemRuleType.ACM:
+                failed = failed_case_info(submission)
+                if failed:
+                    submission_data["info"] = failed
         # Sharing is disabled (account/access.py): the frontend must not offer it
         submission_data["can_unshare"] = False
         submission_data["shared"] = False

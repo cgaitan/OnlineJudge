@@ -43,6 +43,9 @@ class Kind:
     single_session: bool
     # Team mode can be switched on (OPS-2); teams only make sense with a scoreboard
     allows_teams: bool
+    # The failed test case of an ACM submission is never shown while the activity runs (task 0011,
+    # an exam's test cases must not leak); a contest or workshop shows it when its show_failed_case is on
+    hides_failed_case_until_end: bool = False
 
 
 KINDS = {k.key: k for k in [
@@ -54,7 +57,8 @@ KINDS = {k.key: k for k in [
          requires_access_code=False, result_codes=False, single_session=False, allows_teams=False),
     Kind(key=ActivityKind.EXAM, label="Exam", scoreboard=False, requires_2fa=True,
          requires_groups=True, hides_statements=True, allows_shuffle=True,
-         requires_access_code=True, result_codes=True, single_session=True, allows_teams=False),
+         requires_access_code=True, result_codes=True, single_session=True, allows_teams=False,
+         hides_failed_case_until_end=True),
 ]}
 
 KIND_CHOICES = list(KINDS.keys())

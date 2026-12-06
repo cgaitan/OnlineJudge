@@ -148,6 +148,40 @@ class Main {
     }
 }
 
+_kotlin_lang_config = {
+    "template": """//PREPEND BEGIN
+//PREPEND END
+
+//TEMPLATE BEGIN
+fun add(a: Int, b: Int): Int {
+  // code
+}
+//TEMPLATE END
+
+//APPEND BEGIN
+fun main() {
+  println(add(1, 2))
+}
+//APPEND END""",
+    "compile": {
+        "src_name": "Main.kt",
+        "exe_name": "main.jar",
+        "max_cpu_time": 20000,
+        "max_real_time": 30000,
+        "max_memory": -1,
+        # kotlinc runs on the JDK (ICPC: Kotlin 1.9.24). -include-runtime makes a jar that needs no library path
+        "compile_command": "/usr/bin/kotlinc {src_path} -include-runtime -d {exe_path}",
+        "env": ["JAVA_HOME=/opt/java/openjdk"] + default_env
+    },
+    "run": {
+        "command": "/usr/bin/java -XX:MaxRAM={max_memory}k -jar {exe_path}",
+        # Same as Java: everything but sockets (Judger/src/rules/java.c)
+        "seccomp_rule": "java",
+        "env": default_env,
+        "memory_limit_check_only": 1
+    }
+}
+
 _py3_lang_config = {
     "template": """//PREPEND BEGIN
 //PREPEND END
@@ -255,6 +289,8 @@ languages = [
     {"config": _cpp_lang_config, "name": "C++", "description": "GCC 13 (gnu++20)", "content_type": "text/x-c++src",
      "tags": _ICPC, "spj": {"compile": _cpp_lang_spj_compile, "config": _cpp_lang_spj_config}},
     {"config": _java_lang_config, "name": "Java", "description": "OpenJDK 21 (Temurin)", "content_type": "text/x-java",
+     "tags": _ICPC},
+    {"config": _kotlin_lang_config, "name": "Kotlin", "description": "Kotlin 1.9.24 (JVM 21)", "content_type": "text/x-kotlin",
      "tags": _ICPC},
     # Name kept as "Python3": it is stored in problems and submissions
     {"config": _py3_lang_config, "name": "Python3", "description": "PyPy3 7.3 (Python 3.9)", "content_type": "text/x-python",

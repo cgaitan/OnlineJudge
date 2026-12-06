@@ -48,6 +48,12 @@ def pop_activity_fields(data, user):
     team_mode = data.pop("team_mode", None)
     if team_mode is not None:
         fields["team_mode"] = team_mode
+    show_failed_case = data.pop("show_failed_case", None)
+    if show_failed_case is not None:
+        fields["show_failed_case"] = show_failed_case
+    if "freeze_minutes" in data:
+        # 0 or null: no freeze
+        fields["freeze_minutes"] = data.pop("freeze_minutes") or None
     groups = None
     if group_ids is not None:
         wanted = set(group_ids)
@@ -55,6 +61,15 @@ def pop_activity_fields(data, user):
         if len(groups) != len(wanted):
             return "Group does not exist", None, None
     return None, fields, groups
+
+
+def check_freeze(freeze_minutes, start_time, end_time):
+    """The freeze must start after the activity starts (task 0011)."""
+    if not freeze_minutes:
+        return None
+    if freeze_minutes >= (end_time - start_time).total_seconds() / 60:
+        return "The freeze must start after the activity starts"
+    return None
 
 
 class ContestAPI(APIView):
@@ -85,6 +100,9 @@ class ContestAPI(APIView):
             fields["shuffle_problems"] = False
         if not kind.allows_teams:
             fields["team_mode"] = False
+        error = check_freeze(fields.get("freeze_minutes"), data["start_time"], data["end_time"])
+        if error:
+            return self.error(error)
         data.update(fields)
         contest = Contest.objects.create(**data)
         if groups is not None:
@@ -123,6 +141,10 @@ class ContestAPI(APIView):
             fields["shuffle_problems"] = False
         if "team_mode" in fields and not kind.allows_teams:
             fields["team_mode"] = False
+        if "freeze_minutes" in fields:
+            error = check_freeze(fields["freeze_minutes"], data["start_time"], data["end_time"])
+            if error:
+                return self.error(error)
         if "team_mode" in fields and fields["team_mode"] != contest.team_mode:
             # Scoreboard rows change between individual and team mode
             cache.delete(f"{CacheKey.contest_rank_cache}:{contest.id}")

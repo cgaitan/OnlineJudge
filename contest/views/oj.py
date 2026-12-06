@@ -21,6 +21,7 @@ from ..models import ContestAnnouncement, Contest, OIContestRank, ACMContestRank
 from ..serializers import ContestAnnouncementSerializer
 from ..serializers import ContestSerializer, ContestPasswordVerifySerializer
 from ..serializers import OIContestRankSerializer, ACMContestRankSerializer
+from ..freeze import frozen_rank_rows, is_frozen
 
 
 class ContestAnnouncementListAPI(APIView):
@@ -206,7 +207,10 @@ class ContestRankAPI(APIView):
         else:
             serializer = ACMContestRankSerializer
 
-        if force_refresh == "1" and is_contest_admin:
+        if not is_contest_admin and is_frozen(self.contest):
+            # Board freeze (task 0011): the ranking as it stood at freeze_at, never cached
+            qs = frozen_rank_rows(self.contest)
+        elif force_refresh == "1" and is_contest_admin:
             qs = self.get_rank()
         else:
             cache_key = f"{CacheKey.contest_rank_cache}:{self.contest.id}"
@@ -263,4 +267,6 @@ class ContestRankAPI(APIView):
 
         page_qs = self.paginate_data(request, qs)
         page_qs["results"] = serializer(page_qs["results"], many=True, is_contest_admin=is_contest_admin).data
+        # Board freeze (task 0011): the page tells the student that the ranking is frozen
+        page_qs["frozen"] = not is_contest_admin and is_frozen(self.contest)
         return self.success(page_qs)
