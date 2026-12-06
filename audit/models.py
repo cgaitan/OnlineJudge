@@ -27,6 +27,8 @@ class AuditKind:
     PROBLEM_EXPORTED = "problem_exported"
     PROBLEM_COPIED = "problem_copied"
     CONTEST_SUBMISSIONS_DOWNLOADED = "contest_submissions_downloaded"
+    GROUP_CHANGED = "group_changed"                # create, edit, add or remove members (ids only)
+    GROUP_SUBMISSIONS_VIEWED = "group_submissions_viewed"  # a professor listed a group's submissions
 
 
 class AuditEvent(models.Model):

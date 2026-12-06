@@ -38,6 +38,10 @@ class Problem(models.Model):
     # display ID
     _id = models.TextField(db_index=True)
     contest = models.ForeignKey(Contest, null=True, on_delete=models.CASCADE)
+    # Problem bank of a group (GRP-2). NULL with no contest = public repository.
+    # PROTECT: a group that owns banks is closed (is_active), never deleted.
+    group = models.ForeignKey("group.Group", null=True, blank=True, on_delete=models.PROTECT,
+                              related_name="problems")
     # for contest problem
     is_public = models.BooleanField(default=False)
     title = models.TextField()

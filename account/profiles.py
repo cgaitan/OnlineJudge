@@ -36,6 +36,8 @@ class Capability(object):
     # Must have two-factor authentication, and a 2FA-verified session, to see
     # submissions and results (outside contests) and to use the admin panel (account/tfa.py)
     REQUIRE_2FA = "require_2fa"
+    # Can create groups and manage their members (group/)
+    MANAGE_GROUPS = "manage_groups"
 
 
 class ProfileKey(object):
@@ -90,10 +92,12 @@ _ALL_REGULAR = frozenset({ProfileKey.STUDENT, ProfileKey.COMPETITOR})
 
 PROFILES = {p.key: p for p in [
     Profile(key=ProfileKey.ADMIN, label="Admin", admin_type=AdminType.SUPER_ADMIN,
-            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS, Capability.REQUIRE_2FA}),
+            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS, Capability.REQUIRE_2FA,
+                                    Capability.MANAGE_GROUPS}),
             can_create=frozenset({ProfileKey.ADMIN, ProfileKey.PROFESSOR}) | _ALL_REGULAR),
     Profile(key=ProfileKey.PROFESSOR, label="Professor", admin_type=AdminType.ADMIN,
-            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS, Capability.REQUIRE_2FA}),
+            capabilities=frozenset({Capability.COPY_PASTE, Capability.CREATE_USERS, Capability.REQUIRE_2FA,
+                                    Capability.MANAGE_GROUPS}),
             can_create=_ALL_REGULAR),
     Profile(key=ProfileKey.STUDENT, label="Student", admin_type=AdminType.REGULAR_USER,
             capabilities=frozenset({Capability.REQUIRE_2FA})),

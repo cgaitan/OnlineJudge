@@ -3,25 +3,94 @@ Who may see what. Every view that lists or opens a problem source, a submission 
 its result must go through these helpers instead of writing its own filter, so a new
 view cannot leak data by forgetting one condition (roadmap SEC-4).
 
-Rules today (before groups exist, see .ai/tasks/ROADMAP.md):
+Rules (see .ai/tasks/ROADMAP.md, Phase 0 and Phase 1):
 
-- A submission (code and verdict) is visible to its author, to the super admin, and
-  to the admins of the contest it was made in. Nobody else: sharing is disabled, a
-  professor with "All" problem permission no longer sees every submission, and the
-  creator of a public problem does not see the practice submissions of other users.
-- The source of a problem (statement while hidden, test cases, export, copy into
-  another contest) is available to the super admin; for a contest problem only to the
-  admins of that contest; for a public problem to whoever manages it, or to any
-  professor when the problem is visible in the public repository.
-
-When groups land (GRP-1), "admins of the contest" and "manages it" become "professor
-of the group"; change it here only.
+- A submission (code and verdict) is visible to:
+  - its author;
+  - the super admin (each such read is audited);
+  - the admins of the contest it was made in;
+  - a professor of a group the author belongs to or belonged to, for practice
+    submissions only (history is kept when a student leaves the group).
+  Nobody else. Sharing is disabled.
+- A problem source (statement while hidden, test cases, export, copy) is visible to:
+  - the super admin;
+  - for a contest problem, the admins of that contest only;
+  - for a group bank problem, the professors of that group;
+  - for a public problem, whoever manages it, or any professor when it is visible in
+    the public repository (the source of copies, never of a contest problem).
+- Groups: a group is visible to its active members and to the super admin; it is
+  managed by its active professors and the super admin.
+- The public repository is a problem with no contest and no group (``PUBLIC_PROBLEM_Q``).
 """
 from django.db.models import Q
 
 
 def _is_authenticated(user):
     return user is not None and user.is_authenticated
+
+
+# ---------- groups ----------
+
+def professor_group_ids(user):
+    """Ids of the active groups in which ``user`` is an active professor."""
+    if not _is_authenticated(user):
+        return []
+    from group.models import GroupMembership, GroupRole
+    return list(GroupMembership.objects.filter(user_id=user.id, role=GroupRole.PROFESSOR, is_active=True,
+                                               group__is_active=True).values_list("group_id", flat=True))
+
+
+def is_group_professor(user, group_id):
+    if not _is_authenticated(user) or not user.is_admin_role():
+        return False
+    if user.is_super_admin():
+        return True
+    return group_id in professor_group_ids(user)
+
+
+def is_group_member(user, group_id):
+    """Active member of the group, in any role."""
+    if not _is_authenticated(user):
+        return False
+    if user.is_super_admin():
+        return True
+    from group.models import GroupMembership
+    return GroupMembership.objects.filter(group_id=group_id, user_id=user.id, is_active=True,
+                                          group__is_active=True).exists()
+
+
+def visible_groups(user):
+    from group.models import Group
+    if not _is_authenticated(user):
+        return Group.objects.none()
+    if user.is_super_admin():
+        return Group.objects.all()
+    return Group.objects.filter(memberships__user_id=user.id, memberships__is_active=True,
+                                is_active=True).distinct()
+
+
+def manageable_groups(user):
+    from group.models import Group
+    if not _is_authenticated(user) or not user.is_admin_role():
+        return Group.objects.none()
+    if user.is_super_admin():
+        return Group.objects.all()
+    return Group.objects.filter(id__in=professor_group_ids(user))
+
+
+def supervised_student_ids(user):
+    """
+    User ids of every student who is or was in a group ``user`` professes. Removed
+    students stay here on purpose: their history is still the professor's to see.
+    """
+    if not _is_authenticated(user) or not user.is_admin_role():
+        return []
+    ids = professor_group_ids(user)
+    if not ids:
+        return []
+    from group.models import GroupMembership, GroupRole
+    return list(GroupMembership.objects.filter(group_id__in=ids, role=GroupRole.STUDENT)
+                .values_list("user_id", flat=True).distinct())
 
 
 # ---------- submissions ----------
@@ -32,7 +101,11 @@ def submission_q(user):
         return Q(pk__in=[])
     if user.is_super_admin():
         return Q()
-    return Q(user_id=user.id) | Q(contest__created_by_id=user.id)
+    q = Q(user_id=user.id) | Q(contest__created_by_id=user.id)
+    students = supervised_student_ids(user)
+    if students:
+        q |= Q(user_id__in=students, contest__isnull=True)
+    return q
 
 
 def visible_submissions(user, queryset=None):
@@ -46,7 +119,9 @@ def can_view_submission(user, submission):
         return False
     if submission.user_id == user.id or user.is_super_admin():
         return True
-    return submission.contest_id is not None and submission.contest.created_by_id == user.id
+    if submission.contest_id is not None:
+        return submission.contest.created_by_id == user.id
+    return submission.user_id in supervised_student_ids(user)
 
 
 def is_submission_reviewer(user, submission):
@@ -56,6 +131,11 @@ def is_submission_reviewer(user, submission):
 
 # ---------- problems ----------
 
+# The public repository: what students and the public list. Contest problems and
+# group banks are excluded from every public list and every public detail view.
+PUBLIC_PROBLEM_Q = Q(contest__isnull=True, group__isnull=True)
+
+
 def can_manage_problem(user, problem):
     """Edit, see test cases, export. Contest problems belong to the contest admins."""
     if not (_is_authenticated(user) and user.is_admin_role()):
@@ -64,18 +144,20 @@ def can_manage_problem(user, problem):
         return True
     if problem.contest_id is not None:
         return problem.contest.created_by_id == user.id
+    if problem.group_id is not None:
+        return is_group_professor(user, problem.group_id)
     return user.can_mgmt_all_problem() or problem.created_by_id == user.id
 
 
 def can_copy_problem(user, problem):
     """
-    Use ``problem`` as the source of a copy (into a contest or to the public repository).
-    A problem of somebody else's contest (e.g. an exam) is never a valid source.
+    Use ``problem`` as the source of a copy (into a contest, the public repository or a
+    group bank). A public problem can be copied by any professor when it is visible.
     """
     if can_manage_problem(user, problem):
         return True
     return (_is_authenticated(user) and user.is_admin_role()
-            and problem.contest_id is None and problem.visible)
+            and problem.contest_id is None and problem.group_id is None and problem.visible)
 
 
 def can_manage_contest(user, contest):

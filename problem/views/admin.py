@@ -1,7 +1,7 @@
 import hashlib
 import json
 import os
-# import shutil
+import shutil
 import tempfile
 import zipfile
 from wsgiref.util import FileWrapper
@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import StreamingHttpResponse, FileResponse
 
-from account.access import can_copy_problem, can_manage_contest
+from account.access import can_copy_problem, can_manage_contest, is_group_professor
 from account.decorators import problem_permission_required, ensure_created_by
 from audit.models import AuditKind, record as audit
 from contest.models import Contest, ContestStatus
@@ -29,8 +29,24 @@ from ..serializers import (CreateContestProblemSerializer, CompileSPJSerializer,
                            ProblemAdminSerializer, TestCaseUploadForm, ContestProblemMakePublicSerializer,
                            AddContestProblemSerializer, ExportProblemSerializer,
                            ExportProblemRequestSerialzier, UploadProblemForm, ImportProblemSerializer,
-                           FPSProblemSerializer)
+                           FPSProblemSerializer, CopyProblemToBankSerializer)
 from ..utils import TEMPLATE_BASE, build_problem_template
+
+
+class ImportProblemError(Exception):
+    """A problem of an import ZIP is invalid; the whole import is rolled back."""
+
+
+def bank_from_param(value):
+    """
+    Parse a bank selector: None or "public" = public repository, "group:<id>" = a group bank.
+    Returns (group_id or None, error or None).
+    """
+    if value in (None, "", "public"):
+        return None, None
+    if value.startswith("group:") and value[6:].isdigit():
+        return int(value[6:]), None
+    return None, "Invalid bank"
 
 
 class TestCaseZipProcessor(object):
@@ -207,7 +223,10 @@ class ProblemAPI(ProblemBase):
         _id = data["_id"]
         if not _id:
             return self.error("Display ID is required")
-        if Problem.objects.filter(_id=_id, contest_id__isnull=True).exists():
+        group_id = data.get("group_id")
+        if group_id is not None and not is_group_professor(request.user, group_id):
+            return self.error("Group does not exist")
+        if Problem.objects.filter(_id=_id, contest_id__isnull=True, group_id=group_id).exists():
             return self.error("Display ID already exists")
 
         error_info = self.common_checks(request)
@@ -240,7 +259,18 @@ class ProblemAPI(ProblemBase):
             except Problem.DoesNotExist:
                 return self.error("Problem does not exist")
 
-        problems = Problem.objects.filter(contest_id__isnull=True).order_by("-create_time")
+        # bank=public (default) or bank=group:<id> (GRP-3)
+        group_id, error = bank_from_param(request.GET.get("bank"))
+        if error:
+            return self.error(error)
+        if group_id is not None:
+            if not is_group_professor(user, group_id):
+                return self.error("Group does not exist")
+            problems = Problem.objects.filter(contest_id__isnull=True, group_id=group_id).order_by("-create_time")
+        else:
+            problems = Problem.objects.filter(contest_id__isnull=True, group_id__isnull=True).order_by("-create_time")
+            if not user.can_mgmt_all_problem():
+                problems = problems.filter(created_by=user)
         if rule_type:
             if rule_type not in ProblemRuleType.choices():
                 return self.error("Invalid rule_type")
@@ -250,8 +280,6 @@ class ProblemAPI(ProblemBase):
         keyword = request.GET.get("keyword", "").strip()
         if keyword:
             problems = problems.filter(Q(title__icontains=keyword) | Q(_id__icontains=keyword))
-        if not user.can_mgmt_all_problem():
-            problems = problems.filter(created_by=user)
         return self.success(self.paginate_data(request, problems, ProblemAdminSerializer))
 
     @problem_permission_required
@@ -259,6 +287,8 @@ class ProblemAPI(ProblemBase):
     def put(self, request):
         data = request.data
         problem_id = data.pop("id")
+        # The bank of a problem never changes on edit (use copy to move a problem)
+        data.pop("group_id", None)
 
         try:
             problem = Problem.objects.get(id=problem_id)
@@ -269,7 +299,8 @@ class ProblemAPI(ProblemBase):
         _id = data["_id"]
         if not _id:
             return self.error("Display ID is required")
-        if Problem.objects.exclude(id=problem_id).filter(_id=_id, contest_id__isnull=True).exists():
+        if Problem.objects.exclude(id=problem_id).filter(_id=_id, contest_id__isnull=True,
+                                                         group_id=problem.group_id).exists():
             return self.error("Display ID already exists")
 
         error_info = self.common_checks(request)
@@ -314,6 +345,8 @@ class ContestProblemAPI(ProblemBase):
     @validate_serializer(CreateContestProblemSerializer)
     def post(self, request):
         data = request.data
+        # Contest problems never belong to a group bank
+        data.pop("group_id", None)
         try:
             contest = Contest.objects.get(id=data.pop("contest_id"))
             ensure_created_by(contest, request.user)
@@ -379,6 +412,7 @@ class ContestProblemAPI(ProblemBase):
     def put(self, request):
         data = request.data
         user = request.user
+        data.pop("group_id", None)
 
         try:
             contest = Contest.objects.get(id=data.pop("contest_id"))
@@ -475,6 +509,56 @@ class MakeContestProblemPublicAPIView(APIView):
         return self.success()
 
 
+class CopyProblemToBankAPI(APIView):
+    """
+    Copy a problem to the public repository (group_id null) or to a group bank (GRP-2/3).
+    The copy keeps the test_case_id folder of the source: test cases are shared, so
+    editing a copy must upload a new folder (it does), and PruneTestCase counts every
+    problem that references a folder. A copy never changes the source.
+    """
+
+    @validate_serializer(CopyProblemToBankSerializer)
+    @problem_permission_required
+    def post(self, request):
+        data = request.data
+        group_id = data.get("group_id")
+        if group_id is not None and not is_group_professor(request.user, group_id):
+            return self.error("Group does not exist")
+        display_id = data["display_id"]
+        try:
+            problem = Problem.objects.select_related("contest").get(id=data["id"])
+        except Problem.DoesNotExist:
+            return self.error("Problem does not exist")
+        if not can_copy_problem(request.user, problem):
+            return self.error("Problem does not exist")
+        # Activity problems (contest) never go to a bank here; they have their own paths
+        if problem.contest_id is not None:
+            return self.error("Activity problems cannot be copied to a bank")
+        if problem.group_id is not None and problem.group_id == group_id:
+            return self.error("Already in this bank")
+        if problem.group_id is None and group_id is None:
+            return self.error("Already be a public problem")
+        if problem.group_id is not None and group_id is None:
+            return self.error("A group bank problem cannot be published to the public repository here")
+        if Problem.objects.filter(_id=display_id, contest_id__isnull=True, group_id=group_id).exists():
+            return self.error("Duplicate display ID")
+
+        audit(request, AuditKind.PROBLEM_COPIED, {"problem_id": problem.id, "to_group": group_id,
+                                                  "from_contest": problem.contest_id})
+        tags = list(problem.tags.all())
+        problem.pk = None
+        problem.contest = None
+        problem.group_id = group_id
+        problem._id = display_id
+        problem.is_public = group_id is None
+        problem.visible = False
+        problem.submission_number = problem.accepted_number = 0
+        problem.statistic_info = {}
+        problem.save()
+        problem.tags.set(tags)
+        return self.success({"id": problem.id})
+
+
 class AddContestProblemAPI(APIView):
     @validate_serializer(AddContestProblemSerializer)
     def post(self, request):
@@ -498,6 +582,7 @@ class AddContestProblemAPI(APIView):
         tags = problem.tags.all()
         problem.pk = None
         problem.contest = contest
+        problem.group = None
         problem.is_public = True
         problem.visible = True
         problem._id = request.data["display_id"]
@@ -560,82 +645,121 @@ class ExportProblemAPI(APIView):
 
 
 class ImportProblemAPI(CSRFExemptAPIView, TestCaseZipProcessor):
+    """
+    Import a QDUOJ ZIP (format: .ai/projects/PROBLEM_PACKAGE.md) into the public
+    repository or into a group bank (form field ``bank``: "public" or "group:<id>").
+
+    The whole ZIP is one transaction: one invalid problem rolls back every problem
+    and removes the test case folders it created. Errors are returned, never raised
+    as 500s (roadmap GRP-4).
+    """
     request_parsers = ()
 
     def post(self, request):
         form = UploadProblemForm(request.POST, request.FILES)
-        if form.is_valid():
-            file = form.cleaned_data["file"]
-            tmp_file = f"/tmp/{rand_str()}.zip"
-            with open(tmp_file, "wb") as f:
-                for chunk in file:
-                    f.write(chunk)
-        else:
+        if not form.is_valid():
             return self.error("Upload failed")
+        group_id, error = bank_from_param(request.POST.get("bank"))
+        if error:
+            return self.error(error)
+        if group_id is not None and not is_group_professor(request.user, group_id):
+            return self.error("Group does not exist")
 
-        count = 0
-        with zipfile.ZipFile(tmp_file, "r") as zip_file:
-            name_list = zip_file.namelist()
-            for item in name_list:
-                if "/problem.json" in item:
-                    count += 1
-            with transaction.atomic():
-                for i in range(1, count + 1):
-                    with zip_file.open(f"{i}/problem.json") as f:
-                        problem_info = json.load(f)
-                        serializer = ImportProblemSerializer(data=problem_info)
-                        if not serializer.is_valid():
-                            return self.error(f"Invalid problem format, error is {serializer.errors}")
-                        else:
-                            problem_info = serializer.data
-                            for item in problem_info["template"].keys():
-                                if item not in SysOptions.language_names:
-                                    return self.error(f"Unsupported language {item}")
-
-                        problem_info["display_id"] = problem_info["display_id"][:24]
-                        for k, v in problem_info["template"].items():
-                            problem_info["template"][k] = build_problem_template(v["prepend"], v["template"],
-                                                                                 v["append"])
-
-                        spj = problem_info["spj"] is not None
-                        rule_type = problem_info["rule_type"]
-                        test_case_score = problem_info["test_case_score"]
-
-                        # process test case
-                        _, test_case_id = self.process_zip(tmp_file, spj=spj, dir=f"{i}/testcase/")
-
-                        problem_obj = Problem.objects.create(_id=problem_info["display_id"],
-                                                             title=problem_info["title"],
-                                                             description=problem_info["description"]["value"],
-                                                             input_description=problem_info["input_description"][
-                                                                 "value"],
-                                                             output_description=problem_info["output_description"][
-                                                                 "value"],
-                                                             hint=problem_info["hint"]["value"],
-                                                             test_case_score=test_case_score if test_case_score else [],
-                                                             time_limit=problem_info["time_limit"],
-                                                             memory_limit=problem_info["memory_limit"],
-                                                             samples=problem_info["samples"],
-                                                             template=problem_info["template"],
-                                                             rule_type=problem_info["rule_type"],
-                                                             source=problem_info["source"],
-                                                             spj=spj,
-                                                             spj_code=problem_info["spj"]["code"] if spj else None,
-                                                             spj_language=problem_info["spj"][
-                                                                 "language"] if spj else None,
-                                                             spj_version=rand_str(8) if spj else "",
-                                                             languages=SysOptions.language_names,
-                                                             created_by=request.user,
-                                                             visible=False,
-                                                             difficulty=Difficulty.MID,
-                                                             total_score=sum(item["score"] for item in test_case_score)
-                                                             if rule_type == ProblemRuleType.OI else 0,
-                                                             test_case_id=test_case_id
-                                                             )
-                        for tag_name in problem_info["tags"]:
-                            tag_obj, _ = ProblemTag.objects.get_or_create(name=tag_name)
-                            problem_obj.tags.add(tag_obj)
+        tmp_file = f"/tmp/{rand_str()}.zip"
+        created_dirs = []
+        try:
+            with open(tmp_file, "wb") as f:
+                for chunk in form.cleaned_data["file"]:
+                    f.write(chunk)
+            with zipfile.ZipFile(tmp_file, "r") as zip_file:
+                count = sum(1 for item in zip_file.namelist() if "/problem.json" in item)
+                try:
+                    with transaction.atomic():
+                        for index in range(1, count + 1):
+                            self._import_one(request.user, tmp_file, zip_file, index, group_id, created_dirs)
+                except ImportProblemError as e:
+                    self._remove_test_cases(created_dirs)
+                    return self.error(str(e))
+                except APIError as e:
+                    self._remove_test_cases(created_dirs)
+                    return self.error(e.msg)
+        except zipfile.BadZipFile:
+            return self.error("Bad zip file")
+        finally:
+            if os.path.exists(tmp_file):
+                os.remove(tmp_file)
         return self.success({"import_count": count})
+
+    @staticmethod
+    def _remove_test_cases(test_case_ids):
+        for test_case_id in test_case_ids:
+            shutil.rmtree(os.path.join(settings.TEST_CASE_DIR, test_case_id), ignore_errors=True)
+
+    def _import_one(self, user, tmp_file, zip_file, index, group_id, created_dirs):
+        try:
+            with zip_file.open(f"{index}/problem.json") as f:
+                raw = json.load(f)
+        except KeyError:
+            raise ImportProblemError(f"Folder {index}/ has no problem.json. Number the folders 1, 2, ... without gaps")
+        except ValueError:
+            raise ImportProblemError(f"{index}/problem.json is not valid JSON")
+
+        serializer = ImportProblemSerializer(data=raw)
+        if not serializer.is_valid():
+            raise ImportProblemError(f"Invalid problem format in folder {index}: {serializer.errors}")
+        info = serializer.data
+
+        for field in ("description", "input_description", "output_description", "hint"):
+            if info[field]["format"] != "html":
+                raise ImportProblemError(f"Folder {index}: {field} must use format html (markdown is not supported)")
+        for language in info["template"].keys():
+            if language not in SysOptions.language_names:
+                raise ImportProblemError(f"Unsupported language {language}")
+
+        display_id = info["display_id"][:24]
+        if Problem.objects.filter(_id=display_id, contest_id__isnull=True, group_id=group_id).exists():
+            raise ImportProblemError(f"Display ID {display_id} already exists in the target bank (folder {index})")
+
+        for k, v in info["template"].items():
+            info["template"][k] = build_problem_template(v["prepend"], v["template"], v["append"])
+
+        spj = info["spj"] is not None
+        rule_type = info["rule_type"]
+        test_case_score = info["test_case_score"] or []
+
+        # process test case
+        _, test_case_id = self.process_zip(tmp_file, spj=spj, dir=f"{index}/testcase/")
+        created_dirs.append(test_case_id)
+
+        problem_obj = Problem.objects.create(_id=display_id,
+                                             title=info["title"],
+                                             description=info["description"]["value"],
+                                             input_description=info["input_description"]["value"],
+                                             output_description=info["output_description"]["value"],
+                                             hint=info["hint"]["value"],
+                                             test_case_score=test_case_score,
+                                             time_limit=info["time_limit"],
+                                             memory_limit=info["memory_limit"],
+                                             samples=info["samples"],
+                                             template=info["template"],
+                                             rule_type=rule_type,
+                                             source=info["source"],
+                                             spj=spj,
+                                             spj_code=info["spj"]["code"] if spj else None,
+                                             spj_language=info["spj"]["language"] if spj else None,
+                                             spj_version=rand_str(8) if spj else "",
+                                             languages=SysOptions.language_names,
+                                             created_by=user,
+                                             group_id=group_id,
+                                             visible=False,
+                                             difficulty=Difficulty.MID,
+                                             total_score=sum(item["score"] for item in test_case_score)
+                                             if rule_type == ProblemRuleType.OI else 0,
+                                             test_case_id=test_case_id
+                                             )
+        for tag_name in info["tags"]:
+            tag_obj, _ = ProblemTag.objects.get_or_create(name=tag_name)
+            problem_obj.tags.add(tag_obj)
 
 
 class FPSProblemImport(CSRFExemptAPIView):

@@ -149,7 +149,7 @@ class SubmissionListAPI(APIView):
         result = request.GET.get("result")
         if problem_id:
             try:
-                problem = Problem.objects.get(_id=problem_id, contest_id__isnull=True, visible=True)
+                problem = Problem.objects.get(_id=problem_id, contest_id__isnull=True, group_id__isnull=True, visible=True)
             except Problem.DoesNotExist:
                 return self.error("Problem doesn't exist")
             submissions = submissions.filter(problem=problem)

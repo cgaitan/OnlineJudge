@@ -142,6 +142,12 @@ def ensure_created_by(obj, user):
         raise e
     if user.is_super_admin():
         return
+    if isinstance(obj, Problem) and obj.group_id is not None:
+        # Group banks belong to the professors of the group (account/access.py)
+        from account.access import is_group_professor
+        if not is_group_professor(user, obj.group_id):
+            raise e
+        return
     if isinstance(obj, Problem):
         if not user.can_mgmt_all_problem() and obj.created_by != user:
             raise e

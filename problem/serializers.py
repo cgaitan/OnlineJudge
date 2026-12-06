@@ -70,6 +70,8 @@ class CreateOrEditProblemSerializer(serializers.Serializer):
     hint = serializers.CharField(allow_blank=True, allow_null=True)
     source = serializers.CharField(max_length=256, allow_blank=True, allow_null=True)
     share_submission = serializers.BooleanField()
+    # Bank of the problem: NULL = public repository, else a group id (GRP-2)
+    group_id = serializers.IntegerField(allow_null=True, required=False)
 
 
 class CreateProblemSerializer(CreateOrEditProblemSerializer):
@@ -134,6 +136,13 @@ class ProblemSafeSerializer(BaseProblemSerializer):
         exclude = ("test_case_score", "test_case_id", "visible", "is_public",
                    "spj_code", "spj_version", "spj_compile_ok",
                    "difficulty", "submission_number", "accepted_number", "statistic_info")
+
+
+class CopyProblemToBankSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    display_id = serializers.CharField(max_length=32)
+    # NULL = copy to the public repository; a group id = copy to that group's bank
+    group_id = serializers.IntegerField(allow_null=True, required=False)
 
 
 class ContestProblemMakePublicSerializer(serializers.Serializer):
@@ -223,9 +232,10 @@ class TestCaseScoreSerializer(serializers.Serializer):
 
 
 class TemplateSerializer(serializers.Serializer):
-    prepend = serializers.CharField()
-    template = serializers.CharField()
-    append = serializers.CharField()
+    # Blank parts are allowed (e.g. no prepend code)
+    prepend = serializers.CharField(allow_blank=True)
+    template = serializers.CharField(allow_blank=True)
+    append = serializers.CharField(allow_blank=True)
 
 
 class SPJSerializer(serializers.Serializer):
