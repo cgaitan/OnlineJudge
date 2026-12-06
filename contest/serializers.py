@@ -1,10 +1,19 @@
 from utils.api import UsernameSerializer, serializers
 
+from .kinds import KIND_CHOICES
 from .models import Contest, ContestAnnouncement, ContestRuleType
 from .models import ACMContestRank, OIContestRank
 
 
-class CreateConetestSeriaizer(serializers.Serializer):
+# Activity fields (ROADMAP ACT-1, ACT-2, ACT-5) are optional so that old clients keep
+# creating plain contests.
+class ActivityFieldsSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=KIND_CHOICES, required=False)
+    participant_group_ids = serializers.ListField(child=serializers.IntegerField(), required=False)
+    shuffle_problems = serializers.BooleanField(required=False)
+
+
+class CreateConetestSeriaizer(ActivityFieldsSerializer):
     title = serializers.CharField(max_length=128)
     description = serializers.CharField()
     start_time = serializers.DateTimeField()
@@ -16,7 +25,7 @@ class CreateConetestSeriaizer(serializers.Serializer):
     allowed_ip_ranges = serializers.ListField(child=serializers.CharField(max_length=32), allow_empty=True)
 
 
-class EditConetestSeriaizer(serializers.Serializer):
+class EditConetestSeriaizer(ActivityFieldsSerializer):
     id = serializers.IntegerField()
     title = serializers.CharField(max_length=128)
     description = serializers.CharField()
@@ -41,7 +50,7 @@ class ContestAdminSerializer(serializers.ModelSerializer):
 class ContestSerializer(ContestAdminSerializer):
     class Meta:
         model = Contest
-        exclude = ("password", "visible", "allowed_ip_ranges")
+        exclude = ("password", "visible", "allowed_ip_ranges", "participant_groups")
 
 
 class ContestAnnouncementSerializer(serializers.ModelSerializer):

@@ -4,22 +4,53 @@ import zipfile
 from ipaddress import ip_network
 
 import dateutil.parser
+from django.db.models import Q
 from django.http import FileResponse
+from django.utils.timezone import now
 
+from account.access import manageable_groups, professor_group_ids
 from account.decorators import check_contest_permission, ensure_created_by
 from account.models import User
 from audit.models import AuditKind, record as audit
+from group.models import GroupMembership, GroupRole
+from problem.models import Problem
 from submission.models import Submission, JudgeStatus
 from utils.api import APIView, validate_serializer
 from utils.cache import cache
 from utils.constants import CacheKey
 from utils.shortcuts import rand_str
 from utils.tasks import delete_files
-from ..models import Contest, ContestAnnouncement, ACMContestRank
+from ..activity import hash_code, new_codes, problem_order, sheet_html
+from ..kinds import ActivityKind, get_kind
+from ..models import Contest, ContestAnnouncement, ACMContestRank, ActivityParticipant
 from ..serializers import (ContestAnnouncementSerializer, ContestAdminSerializer,
                            CreateConetestSeriaizer, CreateContestAnnouncementSerializer,
                            EditConetestSeriaizer, EditContestAnnouncementSerializer,
                            ACMContesHelperSerializer, )
+
+
+def pop_activity_fields(data, user):
+    """
+    Pop the activity fields from ``data`` (ROADMAP ACT-1, ACT-2, ACT-5). Returns
+    ``(error, fields, groups)``: ``fields`` holds the model values that were sent, and
+    ``groups`` the Group objects (None when the client did not send the list). Only groups
+    the user manages can be attached.
+    """
+    fields = {}
+    kind = data.pop("kind", None)
+    if kind is not None:
+        fields["kind"] = kind
+    group_ids = data.pop("participant_group_ids", None)
+    shuffle = data.pop("shuffle_problems", None)
+    if shuffle is not None:
+        fields["shuffle_problems"] = shuffle
+    groups = None
+    if group_ids is not None:
+        wanted = set(group_ids)
+        groups = list(manageable_groups(user).filter(id__in=wanted))
+        if len(groups) != len(wanted):
+            return "Group does not exist", None, None
+    return None, fields, groups
 
 
 class ContestAPI(APIView):
@@ -38,7 +69,20 @@ class ContestAPI(APIView):
                 ip_network(ip_range, strict=False)
             except ValueError:
                 return self.error(f"{ip_range} is not a valid cidr network")
+        error, fields, groups = pop_activity_fields(data, request.user)
+        if error:
+            return self.error(error)
+        kind = get_kind(fields.get("kind", ActivityKind.CONTEST))
+        if kind.requires_groups and not groups:
+            return self.error("Workshops and exams need at least one group")
+        if kind.requires_access_code:
+            data["password"] = None
+        if not kind.allows_shuffle:
+            fields["shuffle_problems"] = False
+        data.update(fields)
         contest = Contest.objects.create(**data)
+        if groups is not None:
+            contest.participant_groups.set(groups)
         return self.success(ContestAdminSerializer(contest).data)
 
     @validate_serializer(EditConetestSeriaizer)
@@ -60,13 +104,27 @@ class ContestAPI(APIView):
                 ip_network(ip_range, strict=False)
             except ValueError:
                 return self.error(f"{ip_range} is not a valid cidr network")
+        error, fields, groups = pop_activity_fields(data, request.user)
+        if error:
+            return self.error(error)
+        kind = get_kind(fields.get("kind", contest.kind))
+        has_groups = bool(groups) if groups is not None else contest.participant_groups.exists()
+        if kind.requires_groups and not has_groups:
+            return self.error("Workshops and exams need at least one group")
+        if kind.requires_access_code:
+            data["password"] = None
+        if "shuffle_problems" in fields and not kind.allows_shuffle:
+            fields["shuffle_problems"] = False
         if not contest.real_time_rank and data.get("real_time_rank"):
             cache_key = f"{CacheKey.contest_rank_cache}:{contest.id}"
             cache.delete(cache_key)
 
+        data.update(fields)
         for k, v in data.items():
             setattr(contest, k, v)
         contest.save()
+        if groups is not None:
+            contest.participant_groups.set(groups)
         return self.success(ContestAdminSerializer(contest).data)
 
     def get(self, request):
@@ -81,7 +139,9 @@ class ContestAPI(APIView):
 
         contests = Contest.objects.all().order_by("-create_time")
         if request.user.is_admin():
-            contests = contests.filter(created_by=request.user)
+            # Creator, or a professor of one of the activity's groups (ROADMAP ACT-2)
+            contests = contests.filter(Q(created_by=request.user) |
+                                       Q(participant_groups__in=professor_group_ids(request.user))).distinct()
 
         keyword = request.GET.get("keyword")
         if keyword:
@@ -241,3 +301,38 @@ class DownloadContestSubmissions(APIView):
         resp["Content-Type"] = "application/zip"
         resp["Content-Disposition"] = f"attachment;filename={os.path.basename(zip_path)}"
         return resp
+
+
+class ActivityPrintSheetsAPI(APIView):
+    """
+    Exam sheets (ROADMAP ACT-6, ACT-6b). For every active student of the exam's groups:
+    a new access code and three new result codes, stored as hashes, and one printable page
+    with the statements in that student's order. Printing again replaces the codes, so the
+    previous sheets stop working. The plain codes are only in this response.
+    """
+
+    def post(self, request):
+        try:
+            contest = Contest.objects.get(id=request.data.get("contest_id"))
+        except Contest.DoesNotExist:
+            return self.error("Contest does not exist")
+        ensure_created_by(contest, request.user)
+        if not contest.kind_info.requires_access_code:
+            return self.error("Only exams have printed sheets")
+
+        memberships = GroupMembership.objects.filter(group__in=contest.participant_groups.all(),
+                                                     role=GroupRole.STUDENT, is_active=True,
+                                                     user__is_disabled=False).select_related("user")
+        students = {m.user_id: m.user for m in memberships}
+        problems = list(Problem.objects.filter(contest=contest, visible=True))
+        participants = []
+        for user in sorted(students.values(), key=lambda u: u.username):
+            access_code, result_codes = new_codes()
+            ActivityParticipant.objects.update_or_create(
+                contest=contest, user=user,
+                defaults={"access_code_hash": hash_code(access_code),
+                          "result_code_hashes": [hash_code(c) for c in result_codes],
+                          "printed_at": now()})
+            participants.append((user, access_code, result_codes, problem_order(contest, user, problems)))
+        audit(request, AuditKind.ACTIVITY_SHEETS_PRINTED, {"contest_id": contest.id, "count": len(participants)})
+        return self.success({"html": sheet_html(contest, participants), "count": len(participants)})

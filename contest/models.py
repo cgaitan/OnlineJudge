@@ -6,6 +6,7 @@ from utils.models import JSONField
 from utils.constants import ContestStatus, ContestType
 from account.models import User
 from utils.models import RichTextField
+from .kinds import ActivityKind, get_kind
 
 
 class Contest(models.Model):
@@ -24,6 +25,12 @@ class Contest(models.Model):
     # 是否可见 false的话相当于删除
     visible = models.BooleanField(default=True)
     allowed_ip_ranges = JSONField(default=list)
+    # Activity kind (contest/kinds.py): contest, workshop or exam (roadmap ACT-1)
+    kind = models.TextField(default=ActivityKind.CONTEST)
+    # Empty = open to everyone (kind contest only). Otherwise only members of these groups (ACT-2)
+    participant_groups = models.ManyToManyField("group.Group", blank=True, related_name="activities")
+    # Problem order per student (ACT-5); only kinds with allows_shuffle use it
+    shuffle_problems = models.BooleanField(default=False)
 
     @property
     def status(self):
@@ -43,8 +50,15 @@ class Contest(models.Model):
             return ContestType.PASSWORD_PROTECTED_CONTEST
         return ContestType.PUBLIC_CONTEST
 
+    @property
+    def kind_info(self):
+        return get_kind(self.kind)
+
     # 是否有权查看problem 的一些统计信息 诸如submission_number, accepted_number 等
     def problem_details_permission(self, user):
+        if not self.kind_info.scoreboard:
+            # Workshops and exams have no scoreboard: statistics are for the activity admins only (ROADMAP ACT-3)
+            return user.is_authenticated and user.is_contest_admin(self)
         return self.rule_type == ContestRuleType.ACM or \
                self.status == ContestStatus.CONTEST_ENDED or \
                user.is_authenticated and user.is_contest_admin(self) or \
@@ -53,6 +67,25 @@ class Contest(models.Model):
     class Meta:
         db_table = "contest"
         ordering = ("-start_time",)
+
+
+class ActivityParticipant(models.Model):
+    """
+    One student of an exam or workshop (ROADMAP ACT-6, ACT-6b). Only HMACs of the codes
+    are stored; the plain codes exist only on the sheet printed by the professor.
+    Printing again replaces both hashes, so the previous sheet stops working.
+    """
+    contest = models.ForeignKey(Contest, on_delete=models.CASCADE, related_name="participants")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="activity_participations")
+    # Entered on the exam entry page instead of the shared password
+    access_code_hash = models.TextField(default="")
+    # Three codes; one of them is asked at random when the student opens results during an exam
+    result_code_hashes = JSONField(default=list)
+    printed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "activity_participant"
+        unique_together = (("contest", "user"),)
 
 
 class AbstractContestRank(models.Model):

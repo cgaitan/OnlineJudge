@@ -5,15 +5,19 @@ from django.http import HttpResponse
 from django.utils.timezone import now
 from django.core.cache import cache
 
+from audit.models import AuditKind, record as audit
 from problem.models import Problem
 from utils.api import APIView, validate_serializer
 from utils.constants import CacheKey, CONTEST_PASSWORD_SESSION_KEY
 from utils.shortcuts import datetime2str, check_is_id
+from account.access import visible_contests
 from account.models import AdminType
 from account.decorators import login_required, check_contest_permission, check_contest_password
 
 from utils.constants import ContestRuleType, ContestStatus
-from ..models import ContestAnnouncement, Contest, OIContestRank, ACMContestRank
+from ..activity import (access_granted, code_locked, grant_access, record_code_failure, same_code,
+                        EXAM_CHALLENGE_SESSION_KEY, EXAM_VERIFIED_SESSION_KEY)
+from ..models import ContestAnnouncement, Contest, OIContestRank, ACMContestRank, ActivityParticipant
 from ..serializers import ContestAnnouncementSerializer
 from ..serializers import ContestSerializer, ContestPasswordVerifySerializer
 from ..serializers import OIContestRankSerializer, ACMContestRankSerializer
@@ -38,7 +42,7 @@ class ContestAPI(APIView):
         if not id or not check_is_id(id):
             return self.error("Invalid parameter, id is required")
         try:
-            contest = Contest.objects.get(id=id, visible=True)
+            contest = visible_contests(request.user).get(id=id)
         except Contest.DoesNotExist:
             return self.error("Contest does not exist")
         data = ContestSerializer(contest).data
@@ -48,10 +52,14 @@ class ContestAPI(APIView):
 
 class ContestListAPI(APIView):
     def get(self, request):
-        contests = Contest.objects.select_related("created_by").filter(visible=True)
+        # Activities a user may not take part in are not listed (ROADMAP ACT-2)
+        contests = visible_contests(request.user).select_related("created_by")
         keyword = request.GET.get("keyword")
         rule_type = request.GET.get("rule_type")
+        kind = request.GET.get("kind")
         status = request.GET.get("status")
+        if kind:
+            contests = contests.filter(kind=kind)
         if keyword:
             contests = contests.filter(title__contains=keyword)
         if rule_type:
@@ -95,11 +103,72 @@ class ContestAccessAPI(APIView):
         if not contest_id:
             return self.error()
         try:
-            contest = Contest.objects.get(id=contest_id, visible=True, password__isnull=False)
+            contest = visible_contests(request.user).get(id=contest_id)
         except Contest.DoesNotExist:
+            return self.error("Contest does not exist")
+        if contest.kind_info.requires_access_code:
+            # Exams: the access code from the printed sheet (ROADMAP ACT-6)
+            return self.success({"access": access_granted(request, contest)})
+        if not contest.password:
             return self.error("Contest does not exist")
         session_pass = request.session.get(CONTEST_PASSWORD_SESSION_KEY, {}).get(contest.id)
         return self.success({"access": check_contest_password(session_pass, contest.password)})
+
+
+class ActivityAccessCodeAPI(APIView):
+    """Enter the access code from the exam sheet (ROADMAP ACT-6)."""
+
+    @login_required
+    def post(self, request):
+        try:
+            contest = visible_contests(request.user).get(id=request.data.get("contest_id"))
+        except (Contest.DoesNotExist, ValueError, TypeError):
+            return self.error("Contest does not exist")
+        if not contest.kind_info.requires_access_code:
+            return self.error("Contest does not exist")
+        if code_locked(request.user, contest, "access"):
+            return self.error("Too many wrong codes, ask your professor")
+        participant = ActivityParticipant.objects.filter(contest=contest, user=request.user).first()
+        if participant is None or not same_code(request.data.get("code"), participant.access_code_hash):
+            record_code_failure(request.user, contest, "access")
+            audit(request, AuditKind.ACTIVITY_CODE_CHECKED, {"contest_id": contest.id, "what": "access", "ok": False})
+            return self.error("Wrong access code")
+        grant_access(request, contest)
+        audit(request, AuditKind.ACTIVITY_CODE_CHECKED, {"contest_id": contest.id, "what": "access", "ok": True})
+        return self.success(True)
+
+
+class ExamResultCodeAPI(APIView):
+    """Enter the result code the exam asked for, to see results during the exam (ROADMAP ACT-6b)."""
+
+    @login_required
+    def post(self, request):
+        try:
+            contest = visible_contests(request.user).get(id=request.data.get("contest_id"))
+        except (Contest.DoesNotExist, ValueError, TypeError):
+            return self.error("Contest does not exist")
+        if not contest.kind_info.result_codes or contest.status != ContestStatus.CONTEST_UNDERWAY:
+            return self.error("No result code is needed now")
+        if code_locked(request.user, contest, "result"):
+            return self.error("Too many wrong codes, ask your professor")
+        index = request.session.get(EXAM_CHALLENGE_SESSION_KEY, {}).get(str(contest.id))
+        if not index:
+            return self.error("Ask for a result code first")
+        participant = ActivityParticipant.objects.filter(contest=contest, user=request.user).first()
+        hashes = participant.result_code_hashes if participant else []
+        if participant is None or index > len(hashes) or \
+                not same_code(request.data.get("code"), hashes[index - 1]):
+            record_code_failure(request.user, contest, "result")
+            audit(request, AuditKind.ACTIVITY_CODE_CHECKED, {"contest_id": contest.id, "what": "result", "ok": False})
+            return self.error("Wrong code")
+        verified = dict(request.session.get(EXAM_VERIFIED_SESSION_KEY, {}))
+        verified[str(contest.id)] = int(now().timestamp())
+        request.session[EXAM_VERIFIED_SESSION_KEY] = verified
+        challenge = dict(request.session.get(EXAM_CHALLENGE_SESSION_KEY, {}))
+        challenge.pop(str(contest.id), None)
+        request.session[EXAM_CHALLENGE_SESSION_KEY] = challenge
+        audit(request, AuditKind.ACTIVITY_CODE_CHECKED, {"contest_id": contest.id, "what": "result", "ok": True})
+        return self.success(True)
 
 
 class ContestRankAPI(APIView):
@@ -127,6 +196,9 @@ class ContestRankAPI(APIView):
         download_csv = request.GET.get("download_csv")
         force_refresh = request.GET.get("force_refresh")
         is_contest_admin = request.user.is_authenticated and request.user.is_contest_admin(self.contest)
+        # Workshops and exams: the scoreboard is for the professors only (ROADMAP ACT-3)
+        if not is_contest_admin and not self.contest.kind_info.scoreboard:
+            return self.error("This activity has no scoreboard")
         if self.contest.rule_type == ContestRuleType.OI:
             serializer = OIContestRankSerializer
         else:

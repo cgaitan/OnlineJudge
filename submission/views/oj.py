@@ -1,8 +1,6 @@
-import ipaddress
-
 from account.access import is_submission_reviewer, visible_submissions
 from account.decorators import login_required, check_contest_permission
-from account.tfa import contest_exempt, tfa_error, tfa_error_response
+from account.tfa import contest_tfa_response, tfa_error, tfa_error_response
 from audit.models import AuditKind, record as audit
 from contest.models import ContestStatus
 from judge.languages import is_language_allowed
@@ -43,11 +41,7 @@ class SubmissionAPI(APIView):
         contest = self.contest
         if contest.status == ContestStatus.CONTEST_ENDED:
             return self.error("The contest have ended")
-        if not request.user.is_contest_admin(contest):
-            user_ip = ipaddress.ip_address(request.session.get("ip"))
-            if contest.allowed_ip_ranges:
-                if not any(user_ip in ipaddress.ip_network(cidr, strict=False) for cidr in contest.allowed_ip_ranges):
-                    return self.error("Your IP is not allowed in this contest")
+        # The IP ranges are checked by check_contest_permission (account/decorators.py)
 
     @validate_serializer(CreateSubmissionSerializer)
     @login_required
@@ -104,8 +98,12 @@ class SubmissionAPI(APIView):
             return self.error("Submission doesn't exist")
         if not submission.check_user_permission(request.user):
             return self.error("No permission for this submission")
-        # Results outside contests need a 2FA-verified session (account/tfa.py)
-        if not contest_exempt(submission.contest):
+        # Results need a 2FA-verified session (account/tfa.py); activities have their own rule
+        if submission.contest_id is not None:
+            response = contest_tfa_response(request, submission.contest)
+            if response:
+                return response
+        else:
             error = tfa_error(request)
             if error:
                 return tfa_error_response(error)
@@ -167,6 +165,10 @@ class ContestSubmissionListAPI(APIView):
             return self.error("Limit is needed")
 
         contest = self.contest
+        # Workshops and exams: 2FA, or a result code during a running exam (ROADMAP ACT-6b)
+        response = contest_tfa_response(request, contest)
+        if response:
+            return response
         submissions = visible_submissions(request.user).filter(contest_id=contest.id)\
             .select_related("problem__created_by")
         is_contest_admin = request.user.is_contest_admin(contest)

@@ -153,7 +153,10 @@ def can_copy_problem(user, problem):
     """
     Use ``problem`` as the source of a copy (into a contest, the public repository or a
     group bank). A public problem can be copied by any professor when it is visible.
+    An exam's problem is never a source (ROADMAP ACT-4), not even for its creator.
     """
+    if problem.contest_id is not None and problem.contest.kind_info.hides_statements:
+        return False
     if can_manage_problem(user, problem):
         return True
     return (_is_authenticated(user) and user.is_admin_role()
@@ -163,3 +166,60 @@ def can_copy_problem(user, problem):
 def can_manage_contest(user, contest):
     return _is_authenticated(user) and user.is_admin_role() and \
         (user.is_super_admin() or contest.created_by_id == user.id)
+
+
+# ---------- activities (contests, workshops, exams) ----------
+
+def active_group_ids(user):
+    """Ids of every group where ``user`` is an active member, in any role."""
+    if not _is_authenticated(user):
+        return []
+    from group.models import GroupMembership
+    return list(GroupMembership.objects.filter(user_id=user.id, is_active=True, group__is_active=True)
+                .values_list("group_id", flat=True))
+
+
+def is_contest_professor(user, contest):
+    """An active professor of one of the contest's participant groups (admin role only)."""
+    if not _is_authenticated(user) or not user.is_admin_role():
+        return False
+    ids = professor_group_ids(user)
+    if not ids or contest.pk is None:
+        return False
+    return contest.participant_groups.filter(id__in=ids).exists()
+
+
+def is_contest_participant(user, contest):
+    """
+    May ``user`` take part in ``contest``? An activity without participant groups is open
+    only if its kind allows it (contests); otherwise the groups decide. Super admins and
+    the contest's admins always may (see ``Contest`` / ``User.is_contest_admin``).
+    """
+    if not _is_authenticated(user):
+        return False
+    if user.is_super_admin() or user.is_contest_admin(contest):
+        return True
+    has_groups = contest.participant_groups.exists()
+    if not has_groups:
+        return not contest.kind_info.requires_groups
+    return contest.participant_groups.filter(id__in=active_group_ids(user)).exists()
+
+
+def visible_contests(user, queryset=None):
+    """
+    Contests and activities ``user`` may see in lists and detail views. Open contests
+    (no participant groups) are visible to everybody; the rest only to members of their
+    groups and to the activity's admins.
+    """
+    from contest.models import Contest
+    queryset = Contest.objects.filter(visible=True) if queryset is None else queryset
+    if not _is_authenticated(user):
+        return queryset.filter(kind="contest").exclude(participant_groups__isnull=False)
+    if user.is_super_admin():
+        return queryset
+    restricted = Contest.participant_groups.through.objects.values("contest_id")
+    ids = active_group_ids(user)
+    q = Q(created_by_id=user.id) | Q(kind="contest") & ~Q(id__in=restricted)
+    if ids:
+        q |= Q(id__in=Contest.participant_groups.through.objects.filter(group_id__in=ids).values("contest_id"))
+    return queryset.filter(q).distinct()

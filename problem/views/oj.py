@@ -3,7 +3,8 @@ from django.db.models import Q, Count
 from utils.api import APIView
 from account.decorators import check_contest_permission
 from ..models import ProblemTag, Problem, ProblemRuleType
-from ..serializers import ProblemSerializer, TagSerializer, ProblemSafeSerializer
+from ..serializers import ProblemSerializer, TagSerializer, ProblemSafeSerializer, ActivityHiddenProblemSerializer
+from contest.activity import problem_order
 from contest.models import ContestRuleType
 
 
@@ -96,6 +97,8 @@ class ContestProblemAPI(APIView):
 
     @check_contest_permission(check_type="problems")
     def get(self, request):
+        # Exams hide statements from everybody but the activity's admins (ROADMAP ACT-4)
+        hidden = self.contest.kind_info.hides_statements and not request.user.is_contest_admin(self.contest)
         problem_id = request.GET.get("problem_id")
         if problem_id:
             try:
@@ -104,6 +107,8 @@ class ContestProblemAPI(APIView):
                                                                            visible=True)
             except Problem.DoesNotExist:
                 return self.error("Problem does not exist.")
+            if hidden:
+                return self.success(ActivityHiddenProblemSerializer(problem).data)
             if self.contest.problem_details_permission(request.user):
                 problem_data = ProblemSerializer(problem).data
                 self._add_problem_status(request, [problem_data, ])
@@ -112,9 +117,16 @@ class ContestProblemAPI(APIView):
             return self.success(problem_data)
 
         contest_problems = Problem.objects.select_related("created_by").filter(contest=self.contest, visible=True)
+        if request.user.is_contest_admin(self.contest):
+            ordered = list(contest_problems)
+        else:
+            # Per-student order (ROADMAP ACT-5); the same order is printed on the exam sheet
+            ordered = problem_order(self.contest, request.user, list(contest_problems))
+        if hidden:
+            return self.success(ActivityHiddenProblemSerializer(ordered, many=True).data)
         if self.contest.problem_details_permission(request.user):
-            data = ProblemSerializer(contest_problems, many=True).data
+            data = ProblemSerializer(ordered, many=True).data
             self._add_problem_status(request, data)
         else:
-            data = ProblemSafeSerializer(contest_problems, many=True).data
+            data = ProblemSafeSerializer(ordered, many=True).data
         return self.success(data)

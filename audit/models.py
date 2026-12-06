@@ -29,6 +29,8 @@ class AuditKind:
     CONTEST_SUBMISSIONS_DOWNLOADED = "contest_submissions_downloaded"
     GROUP_CHANGED = "group_changed"                # create, edit, add or remove members (ids only)
     GROUP_SUBMISSIONS_VIEWED = "group_submissions_viewed"  # a professor listed a group's submissions
+    ACTIVITY_SHEETS_PRINTED = "activity_sheets_printed"  # exam sheets with new codes (ids and counts only)
+    ACTIVITY_CODE_CHECKED = "activity_code_checked"      # access or result code tried (ok or not, no code)
 
 
 class AuditEvent(models.Model):

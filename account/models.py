@@ -93,7 +93,16 @@ class User(AbstractBaseUser):
         return self.problem_permission == ProblemPermission.ALL
 
     def is_contest_admin(self, contest):
-        return self.is_authenticated and (contest.created_by == self or self.admin_type == AdminType.SUPER_ADMIN)
+        """
+        The creator, the super admin, and the professors of the activity's participant
+        groups (ROADMAP ACT-2). Account rules live in account/access.py.
+        """
+        if not self.is_authenticated:
+            return False
+        if contest.created_by_id == self.id or self.admin_type == AdminType.SUPER_ADMIN:
+            return True
+        from account.access import is_contest_professor
+        return is_contest_professor(self, contest)
 
     class Meta:
         db_table = "user"

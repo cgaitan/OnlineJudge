@@ -285,3 +285,15 @@ class FPSProblemSerializer(serializers.Serializer):
     template = serializers.ListField(child=serializers.DictField(), allow_empty=True, allow_null=True)
     append = serializers.ListField(child=serializers.DictField(), allow_empty=True, allow_null=True)
     prepend = serializers.ListField(child=serializers.DictField(), allow_empty=True, allow_null=True)
+
+
+class ActivityHiddenProblemSerializer(BaseProblemSerializer):
+    """
+    What a student sees of an exam's problem (ROADMAP ACT-4): enough to choose a language
+    and submit. No statement, samples, hint or test case data.
+    """
+    template = serializers.SerializerMethodField("get_public_template")
+
+    class Meta:
+        model = Problem
+        fields = ("id", "_id", "title", "rule_type", "languages", "time_limit", "memory_limit", "template")

@@ -7,8 +7,8 @@ Profiles with ``Capability.REQUIRE_2FA`` (all of them today, account/profiles.py
 - use any ``/api/admin/`` endpoint (``AdminRoleRequiredMiddleware``);
 - see submissions and their results outside contests (``submission/views/oj.py``).
 
-Contests never require it (``contest_exempt``); when activity kinds land (ACT-1),
-workshops and exams will.
+Activities: contests never require it; workshops and exams do (``contest_tfa_response``,
+ROADMAP ACT-1), and a running exam asks one of 3 short codes instead (ACT-6b).
 
 Error codes returned in the ``error`` field (the frontend reacts to them):
 
@@ -110,9 +110,34 @@ def tfa_error_response(error):
     return JSONResponse.response({"error": error, "data": TFA_MESSAGES[error]})
 
 
-def contest_exempt(contest):
-    """Contests do not require 2FA (user's rule). Workshops and exams will (ACT-1)."""
-    return contest is not None
+def contest_tfa_response(request, contest):
+    """
+    The 2FA answer for viewing the results of an activity: ``None`` when the request may
+    go on, otherwise a response to return. Contests never need 2FA (the user's rule);
+    workshops and exams do (ROADMAP ACT-1). During a running exam the 2FA app is not
+    used: the student is asked one of 3 short codes from the exam sheet (ACT-6b).
+    """
+    from contest.activity import EXAM_CODE_REQUIRED, RESULT_CODE_COUNT, EXAM_CHALLENGE_SESSION_KEY, \
+        exam_code_verified
+    from django.utils.timezone import now
+    from utils.constants import ContestStatus
+
+    kind = contest.kind_info
+    if not kind.requires_2fa:
+        return None
+    # The activity's admins (professors) use the 2FA app as everywhere else
+    if kind.result_codes and contest.status == ContestStatus.CONTEST_UNDERWAY and \
+            not request.user.is_contest_admin(contest):
+        if exam_code_verified(request, contest, int(now().timestamp())):
+            return None
+        index = secrets.randbelow(RESULT_CODE_COUNT) + 1
+        challenge = dict(request.session.get(EXAM_CHALLENGE_SESSION_KEY, {}))
+        challenge[str(contest.id)] = index
+        request.session[EXAM_CHALLENGE_SESSION_KEY] = challenge
+        from utils.api import JSONResponse
+        return JSONResponse.response({"error": EXAM_CODE_REQUIRED, "data": {"index": index}})
+    error = tfa_error(request)
+    return tfa_error_response(error) if error else None
 
 
 def delete_user_sessions(user, keep_session_key=None):

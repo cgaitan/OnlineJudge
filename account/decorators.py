@@ -1,12 +1,32 @@
 import functools
 import hashlib
+import ipaddress
 import time
 
 from problem.models import Problem
+from contest.activity import ACCESS_CODE_REQUIRED, access_granted
 from contest.models import Contest, ContestType, ContestStatus, ContestRuleType
 from utils.api import JSONResponse, APIError
 from utils.constants import CONTEST_PASSWORD_SESSION_KEY
+from .access import is_contest_participant
 from .models import ProblemPermission
+
+
+def contest_ip_allowed(request, contest):
+    """True when the contest has no IP ranges, or the session's IP is inside one of them."""
+    if not contest.allowed_ip_ranges:
+        return True
+    try:
+        user_ip = ipaddress.ip_address(request.session.get("ip"))
+    except (TypeError, ValueError):
+        return False
+    for cidr in contest.allowed_ip_ranges:
+        try:
+            if user_ip in ipaddress.ip_network(cidr, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 class BasePermissionDecorator(object):
@@ -113,14 +133,27 @@ def check_contest_permission(check_type="details"):
             if not user.is_authenticated:
                 return self.error("Please login first.")
 
-            # creator or owner
+            # creator, super admin, professors of the participant groups
             if user.is_contest_admin(self.contest):
                 return func(*args, **kwargs)
+
+            # Participants only (ROADMAP ACT-2 and ACT-4). Same answer as a missing contest,
+            # so an exam does not reveal that it exists.
+            if not is_contest_participant(user, self.contest):
+                return self.error("Contest %s doesn't exist" % contest_id)
+
+            # Exams and sessions outside the allowed IP ranges (ACT-4: also for problems)
+            if not contest_ip_allowed(request, self.contest):
+                return self.error("Your IP is not allowed in this contest")
 
             if self.contest.contest_type == ContestType.PASSWORD_PROTECTED_CONTEST:
                 # password error
                 if not check_contest_password(request.session.get(CONTEST_PASSWORD_SESSION_KEY, {}).get(self.contest.id), self.contest.password):
                     return self.error("Wrong password or password expired")
+
+            # Exams: the access code from the printed sheet replaces the shared password (ACT-6)
+            if self.contest.kind_info.requires_access_code and not access_granted(request, self.contest):
+                return self.error(ACCESS_CODE_REQUIRED)
 
             # regular user get contest problems, ranks etc. before contest started
             if self.contest.status == ContestStatus.CONTEST_NOT_START and check_type != "details":
