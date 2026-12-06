@@ -1,6 +1,6 @@
 """
-Clarifications: a participant asks the activity's admins a question; the answer is
-private to the asker unless the admin makes it public (roadmap OPS-1).
+Clarifications: a participant asks the activity's admins a question and only that
+participant sees the answer. Nobody publishes questions or answers (no public answers).
 
 Visibility lives in ``account/access.py::visible_clarifications``; the views only call it.
 Questions and answers are plain text: the frontend shows them as text, never as HTML.
@@ -22,8 +22,9 @@ class Clarification(models.Model):
     answer = models.TextField(default="")
     answered_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="clarification_answers")
-    # Public answers are shown to every participant of the activity
-    is_public = models.BooleanField(default=False)
+    # Read marks: the asker reads the answer (author_read); an admin reads the question (admin_read)
+    author_read = models.BooleanField(default=False)
+    admin_read = models.BooleanField(default=False)
     create_time = models.DateTimeField(auto_now_add=True)
     answer_time = models.DateTimeField(null=True, blank=True)
     # Changes on every write; the polling endpoint uses it with ``since``

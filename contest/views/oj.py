@@ -17,7 +17,7 @@ from account.decorators import login_required, check_contest_permission, check_c
 from utils.constants import ContestRuleType, ContestStatus
 from ..activity import (access_granted, code_locked, grant_access, record_code_failure, same_code,
                         EXAM_CHALLENGE_SESSION_KEY, EXAM_VERIFIED_SESSION_KEY)
-from ..models import ContestAnnouncement, Contest, OIContestRank, ACMContestRank, ActivityParticipant
+from ..models import ContestAnnouncement, ContestAnnouncementRead, Contest, OIContestRank, ACMContestRank, ActivityParticipant
 from ..serializers import ContestAnnouncementSerializer
 from ..serializers import ContestSerializer, ContestPasswordVerifySerializer
 from ..serializers import OIContestRankSerializer, ACMContestRankSerializer
@@ -34,7 +34,33 @@ class ContestAnnouncementListAPI(APIView):
         max_id = request.GET.get("max_id")
         if max_id:
             data = data.filter(id__gt=max_id)
-        return self.success(ContestAnnouncementSerializer(data, many=True).data)
+        read_ids = set(ContestAnnouncementRead.objects.filter(user=request.user, announcement__in=data)
+                       .values_list("announcement_id", flat=True))
+        result = ContestAnnouncementSerializer(data, many=True).data
+        for item in result:
+            item["is_read"] = item["id"] in read_ids
+        return self.success(result)
+
+
+class ContestAnnouncementReadAPI(APIView):
+    @check_contest_permission(check_type="announcements")
+    def post(self, request):
+        announcement = ContestAnnouncement.objects.filter(contest=self.contest, visible=True,
+                                                          id=request.data.get("id")).first()
+        if announcement is None:
+            return self.error("Announcement does not exist")
+        ContestAnnouncementRead.objects.get_or_create(announcement=announcement, user=request.user)
+        return self.success()
+
+
+class ContestAnnouncementUnreadAPI(APIView):
+    """How many announcements of the activity the user has not read yet (the red dot)."""
+
+    @check_contest_permission(check_type="announcements")
+    def get(self, request):
+        read = ContestAnnouncementRead.objects.filter(user=request.user).values("announcement_id")
+        count = ContestAnnouncement.objects.filter(contest=self.contest, visible=True).exclude(id__in=read).count()
+        return self.success({"unread": count})
 
 
 class ContestAPI(APIView):

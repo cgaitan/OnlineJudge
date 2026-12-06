@@ -156,6 +156,17 @@ class OIContestRank(AbstractContestRank):
         constraints = rank_constraints("oi_rank")
 
 
+class ContestAnnouncementRead(models.Model):
+    """One row per user who marked an activity announcement as read (the red dot in the menu)."""
+    announcement = models.ForeignKey("ContestAnnouncement", on_delete=models.CASCADE, related_name="reads")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="announcement_reads")
+    read_time = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "contest_announcement_read"
+        unique_together = (("announcement", "user"),)
+
+
 class ContestAnnouncement(models.Model):
     contest = models.ForeignKey(Contest, on_delete=models.CASCADE)
     title = models.TextField()

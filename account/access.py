@@ -252,8 +252,7 @@ def visible_contests(user, queryset=None):
 def visible_clarifications(user, contest, queryset=None):
     """
     Clarifications of ``contest`` that ``user`` may see. Admins of the activity see all of
-    them. A participant sees the questions they asked (answered or not) and the answers
-    the admin made public. A private answer never reaches another participant.
+    them. A participant sees only the questions they asked, answered or not.
     """
     from clarification.models import Clarification
     queryset = Clarification.objects.filter(contest_id=contest.id) if queryset is None else queryset
@@ -261,4 +260,4 @@ def visible_clarifications(user, contest, queryset=None):
         return queryset.none()
     if user.is_contest_admin(contest):
         return queryset
-    return queryset.filter(Q(author_id=user.id) | (Q(is_public=True) & ~Q(answer="")))
+    return queryset.filter(author_id=user.id)

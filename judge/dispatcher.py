@@ -10,6 +10,7 @@ from django.db.models import F
 from account.models import User
 from conf.models import JudgeServer
 from contest.models import ContestRuleType, ACMContestRank, OIContestRank, ContestStatus
+from contest.rejudge import rebuild_contest_results
 from options.options import SysOptions
 from points.services import award_first_accepted
 from problem.models import Problem, ProblemRuleType
@@ -185,14 +186,19 @@ class JudgeDispatcher(DispatcherBase):
         self.submission.save()
 
         if self.contest_id:
-            if self.contest.status != ContestStatus.CONTEST_UNDERWAY or \
+            if self.last_result is not None:
+                # Rejudged by an admin: the live counters would count it twice, so the activity
+                # is replayed from its submissions (contest/rejudge.py)
+                rebuild_contest_results(self.contest)
+            elif self.contest.status != ContestStatus.CONTEST_UNDERWAY or \
                     User.objects.get(id=self.submission.user_id).is_contest_admin(self.contest):
                 logger.info(
                     "Contest debug mode, id: " + str(self.contest_id) + ", submission id: " + self.submission.id)
                 return
-            with transaction.atomic():
-                self.update_contest_problem_status()
-                self.update_contest_rank()
+            else:
+                with transaction.atomic():
+                    self.update_contest_problem_status()
+                    self.update_contest_rank()
         else:
             if self.last_result:
                 self.update_problem_status_rejudge()

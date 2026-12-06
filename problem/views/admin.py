@@ -269,7 +269,11 @@ class ProblemAPI(ProblemBase):
             problems = Problem.objects.filter(contest_id__isnull=True, group_id=group_id).order_by("-create_time")
         else:
             problems = Problem.objects.filter(contest_id__isnull=True, group_id__isnull=True).order_by("-create_time")
-            if not user.can_mgmt_all_problem():
+            if request.GET.get("for_copy") and user.is_admin_role():
+                # Source list for "add to activity" / "copy to bank": every visible public
+                # problem, the same rule as can_copy_problem (account/access.py)
+                problems = problems.filter(visible=True)
+            elif not user.can_mgmt_all_problem():
                 problems = problems.filter(created_by=user)
         if rule_type:
             if rule_type not in ProblemRuleType.choices():
@@ -572,6 +576,10 @@ class AddContestProblemAPI(APIView):
         # another professor's exam problem and its test cases) into any contest.
         if not can_manage_contest(request.user, contest) or not can_copy_problem(request.user, problem):
             return self.error("Contest or Problem does not exist")
+        # A problem of another rule type would be scored with the wrong rules in this activity
+        # (the edit path refuses it too: "Invalid rule type")
+        if problem.rule_type != contest.rule_type:
+            return self.error("Problem type (%s) does not match the activity type (%s)" % (problem.rule_type, contest.rule_type))
         audit(request, AuditKind.PROBLEM_COPIED, {"problem_id": problem.id, "to_contest": contest.id})
 
         if contest.status == ContestStatus.CONTEST_ENDED:
@@ -725,6 +733,8 @@ class ImportProblemAPI(CSRFExemptAPIView, TestCaseZipProcessor):
 
         spj = info["spj"] is not None
         rule_type = info["rule_type"]
+        # OI is disabled for now: an OI problem is loaded as ACM
+        rule_type = ProblemRuleType.ACM
         test_case_score = info["test_case_score"] or []
 
         # process test case

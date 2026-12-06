@@ -2,6 +2,7 @@
 Clarifications API (roadmap OPS-1). Polling, not websockets: the list takes ``since`` and
 returns only the rows changed after it, plus ``server_time`` for the next call.
 
+Participants ask; the activity's admins answer, privately, to the asker. Nothing is public.
 Visibility is decided by ``account/access.py::visible_clarifications``; the author name
 is returned to the activity's admins only.
 """
@@ -32,7 +33,9 @@ def serialize(clarification, user, is_admin):
         "question": clarification.question,
         "answer": clarification.answer,
         "answered": clarification.answered,
-        "is_public": clarification.is_public,
+        "status": "answered" if clarification.answered else "pending",
+        # Admins: whether they read the question. Participants: whether they read the answer
+        "read": clarification.admin_read if is_admin else clarification.author_read,
         "mine": clarification.author_id == user.id,
         "create_time": _timestamp(clarification.create_time),
         "answer_time": _timestamp(clarification.answer_time),
@@ -68,33 +71,21 @@ class ClarificationAPI(APIView):
 
     @check_contest_permission(check_type="clarifications")
     def post(self, request):
-        """A participant asks; an admin of the activity may also post an answered (public or private) one."""
+        """A participant asks a question. The activity's admins answer; they do not ask."""
         contest = self.contest
-        is_admin = request.user.is_contest_admin(contest)
+        if request.user.is_contest_admin(contest):
+            return self.error("Admins answer questions, they do not ask them")
         question = (request.data.get("question") or "").strip()
-        answer = (request.data.get("answer") or "").strip() if is_admin else ""
         if not question or len(question) > QUESTION_MAX_LENGTH:
             return self.error(f"The question must have between 1 and {QUESTION_MAX_LENGTH} characters")
-        if answer and len(answer) > ANSWER_MAX_LENGTH:
-            return self.error(f"The answer is longer than {ANSWER_MAX_LENGTH} characters")
-        if contest.status == ContestStatus.CONTEST_ENDED and not is_admin:
+        if contest.status == ContestStatus.CONTEST_ENDED:
             return self.error("The activity has ended")
-        clarification = Clarification(contest=contest, author=request.user, question=question)
-        if answer:
-            clarification.answer = answer
-            clarification.answered_by = request.user
-            clarification.answer_time = now()
-            clarification.is_public = bool(request.data.get("is_public"))
-        clarification.save()
-        if answer:
-            audit(request, AuditKind.CLARIFICATION_ANSWERED,
-                  {"contest_id": contest.id, "clarification_id": clarification.id,
-                   "is_public": clarification.is_public, "created": True})
-        return self.success(serialize(clarification, request.user, is_admin))
+        clarification = Clarification.objects.create(contest=contest, author=request.user, question=question)
+        return self.success(serialize(clarification, request.user, False))
 
 
 class ClarificationAnswerAPI(APIView):
-    """Admins of the activity answer a question and choose whether the answer is public."""
+    """Admins of the activity answer a question. The answer goes only to the person who asked."""
 
     @login_required
     def post(self, request):
@@ -115,9 +106,28 @@ class ClarificationAnswerAPI(APIView):
         clarification.answer = answer
         clarification.answered_by = request.user
         clarification.answer_time = now()
-        clarification.is_public = bool(request.data.get("is_public"))
+        # The asker has a new answer to read; the admin has seen the question
+        clarification.author_read = False
+        clarification.admin_read = True
         clarification.save()
         audit(request, AuditKind.CLARIFICATION_ANSWERED,
-              {"contest_id": contest.id, "clarification_id": clarification.id,
-               "is_public": clarification.is_public, "created": False})
+              {"contest_id": contest.id, "clarification_id": clarification.id})
         return self.success(serialize(clarification, request.user, True))
+
+
+class ClarificationReadAPI(APIView):
+    """Marks a question as read for an admin, or an answer as read for the person who asked."""
+
+    @check_contest_permission(check_type="clarifications")
+    def post(self, request):
+        is_admin = request.user.is_contest_admin(self.contest)
+        clarification = visible_clarifications(request.user, self.contest).filter(
+            id=request.data.get("id")).first()
+        if clarification is None:
+            return self.error("Clarification does not exist")
+        if is_admin:
+            clarification.admin_read = True
+        else:
+            clarification.author_read = True
+        clarification.save()
+        return self.success()
