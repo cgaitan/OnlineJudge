@@ -54,6 +54,7 @@ LOCAL_APPS = [
     'group',
     'clarification',
     'team',
+    'points',
 ]
 
 INSTALLED_APPS = VENDOR_APPS + LOCAL_APPS

@@ -72,6 +72,8 @@ class CreateOrEditProblemSerializer(serializers.Serializer):
     share_submission = serializers.BooleanField()
     # Bank of the problem: NULL = public repository, else a group id (GRP-2)
     group_id = serializers.IntegerField(allow_null=True, required=False)
+    # Hints (PTS-2): {input_name: points}; 0 or missing = not for sale
+    buyable_cases = serializers.DictField(child=serializers.IntegerField(min_value=0, max_value=1000), required=False, default=dict)
 
 
 class CreateProblemSerializer(CreateOrEditProblemSerializer):

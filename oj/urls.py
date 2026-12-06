@@ -22,4 +22,6 @@ urlpatterns = [
     url(r"^api/admin/", include("team.urls.admin")),
     url(r"^api/", include("group.urls.oj")),
     url(r"^api/admin/", include("group.urls.admin")),
+    url(r"^api/", include("points.urls")),
+    url(r"^api/admin/", include("points.admin_urls")),
 ]

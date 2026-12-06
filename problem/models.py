@@ -85,6 +85,8 @@ class Problem(models.Model):
     # {JudgeStatus.ACCEPTED: 3, JudgeStaus.WRONG_ANSWER: 11}, the number means count
     statistic_info = JSONField(default=dict)
     share_submission = models.BooleanField(default=False)
+    # Hints (PTS-2): {input_name: points}. Only the cases listed here can be bought, and only for practice problems.
+    buyable_cases = JSONField(default=dict)
 
     class Meta:
         db_table = "problem"

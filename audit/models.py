@@ -34,6 +34,8 @@ class AuditKind:
     ACTIVITY_SHEETS_PRINTED = "activity_sheets_printed"  # exam sheets with new codes (ids and counts only)
     ACTIVITY_CODE_CHECKED = "activity_code_checked"      # access or result code tried (ok or not, no code)
     CLARIFICATION_ANSWERED = "clarification_answered"    # ids and visibility only, never the text
+    POINTS_SPENT = "points_spent"                        # a hint bought: ids, price and case name, never its content
+    POINTS_REDEEMED = "points_redeemed"                  # a professor redeemed points: ids and amount, never the reason
     TEAM_CHANGED = "team_changed"                        # create, rename, members (ids only)
     ACTIVITY_IP_REPORT = "activity_ip_report"            # an admin downloaded or opened the IP report
 

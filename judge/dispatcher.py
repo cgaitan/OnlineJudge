@@ -11,6 +11,7 @@ from account.models import User
 from conf.models import JudgeServer
 from contest.models import ContestRuleType, ACMContestRank, OIContestRank, ContestStatus
 from options.options import SysOptions
+from points.services import award_first_accepted
 from problem.models import Problem, ProblemRuleType
 from problem.utils import parse_problem_template
 from submission.models import JudgeStatus, Submission
@@ -197,6 +198,8 @@ class JudgeDispatcher(DispatcherBase):
                 self.update_problem_status_rejudge()
             else:
                 self.update_problem_status()
+            # PTS-1: points for the first Accepted outside activities
+            award_first_accepted(self.submission, self.problem)
 
         # 至此判题结束，尝试处理任务队列中剩余的任务
         process_pending_task()
