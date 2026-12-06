@@ -1,12 +1,12 @@
 import copy
 import os
 import zipfile
-from ipaddress import ip_network
 
 import dateutil.parser
 from django.db.models import Q
 from django.http import FileResponse
 from django.utils.timezone import now
+from utils.ip_ranges import parse_ip_range
 
 from account.access import is_contest_participant, manageable_groups, professor_group_ids
 from account.single_session import reset_sessions
@@ -85,9 +85,9 @@ class ContestAPI(APIView):
             data["password"] = None
         for ip_range in data["allowed_ip_ranges"]:
             try:
-                ip_network(ip_range, strict=False)
+                parse_ip_range(ip_range)
             except ValueError:
-                return self.error(f"{ip_range} is not a valid cidr network")
+                return self.error(f"{ip_range} is not a valid IP range (CIDR, first-last or one IP)")
         error, fields, groups = pop_activity_fields(data, request.user)
         if error:
             return self.error(error)
@@ -125,9 +125,9 @@ class ContestAPI(APIView):
             data["password"] = None
         for ip_range in data["allowed_ip_ranges"]:
             try:
-                ip_network(ip_range, strict=False)
+                parse_ip_range(ip_range)
             except ValueError:
-                return self.error(f"{ip_range} is not a valid cidr network")
+                return self.error(f"{ip_range} is not a valid IP range (CIDR, first-last or one IP)")
         error, fields, groups = pop_activity_fields(data, request.user)
         if error:
             return self.error(error)

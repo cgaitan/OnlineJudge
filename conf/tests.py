@@ -1,12 +1,96 @@
 import hashlib
+import os
+import shutil
+import tempfile
 from unittest import mock
 
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.utils import timezone
 
 from options.options import SysOptions
 from utils.api.tests import APITestCase
 from .models import JudgeServer
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+JPG_BYTES = b"\xff\xd8\xff" + b"0" * 64
+WEBP_BYTES = b"RIFF\x00\x00\x00\x00WEBP" + b"0" * 64
+
+
+class BrandingAPITest(APITestCase):
+    """Task 0012: the admin uploads the logo (light, dark) and the favicon; only real raster images."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        patcher = override_settings(BRANDING_UPLOAD_DIR=self.tmp)
+        patcher.enable()
+        self.addCleanup(patcher.disable)
+        self.url = self.reverse("branding_admin_api")
+        self.create_super_admin()
+
+    def upload(self, kind, name, content):
+        # multipart, as the browser sends it (the API test client defaults to JSON)
+        return self.client.post(self.url, data={"kind": kind, "image": SimpleUploadedFile(name, content)},
+                                format="multipart")
+
+    def files(self):
+        return os.listdir(self.tmp)
+
+    def test_upload_logo_and_see_it_in_the_public_config(self):
+        self.assertSuccess(self.upload("logo_light", "school.png", PNG_BYTES))
+        path = SysOptions.brand_logo_light
+        self.assertTrue(path.startswith("/public/branding/") and path.endswith(".png"), path)
+        self.assertEqual(len(self.files()), 1)
+        resp = self.client.get(self.reverse("website_info_api"))
+        self.assertEqual(resp.data["data"]["brand_logo_light"], path)
+
+    def test_webp_and_jpg_are_accepted_for_the_dark_logo_and_favicon(self):
+        self.assertSuccess(self.upload("logo_dark", "dark.webp", WEBP_BYTES))
+        self.assertSuccess(self.upload("favicon", "icon.jpg", JPG_BYTES))
+        self.assertTrue(SysOptions.brand_logo_dark.endswith(".webp"))
+        self.assertTrue(SysOptions.brand_favicon.endswith(".jpg"))
+
+    def test_refuses_svg_and_content_that_does_not_match_the_extension(self):
+        self.assertFailed(self.upload("logo_light", "logo.svg", b"<svg onload=alert(1)></svg>"))
+        self.assertFailed(self.upload("logo_light", "logo.png", JPG_BYTES))
+        self.assertFailed(self.upload("logo_light", "logo.webp", PNG_BYTES))
+        self.assertEqual(SysOptions.brand_logo_light, "")
+        self.assertEqual(self.files(), [])
+
+    def test_refuses_a_file_over_512_kb_and_unknown_kinds(self):
+        self.assertFailed(self.upload("logo_light", "big.png", PNG_BYTES + b"0" * (512 * 1024)))
+        self.assertFailed(self.upload("banner", "logo.png", PNG_BYTES))
+        self.assertEqual(self.files(), [])
+
+    def test_replacing_removes_the_old_file(self):
+        self.assertSuccess(self.upload("logo_light", "a.png", PNG_BYTES))
+        first = SysOptions.brand_logo_light
+        self.assertSuccess(self.upload("logo_light", "b.png", PNG_BYTES))
+        self.assertNotEqual(SysOptions.brand_logo_light, first)
+        self.assertEqual(len(self.files()), 1)
+
+    def test_reset_removes_the_file_and_the_path(self):
+        self.assertSuccess(self.upload("favicon", "icon.png", PNG_BYTES))
+        self.assertSuccess(self.client.delete(self.url + "?kind=favicon"))
+        self.assertEqual(SysOptions.brand_favicon, "")
+        self.assertEqual(self.files(), [])
+
+    def test_only_the_super_admin_uploads(self):
+        self.client.logout()
+        self.create_user("student1", "pass")
+        self.assertFailed(self.upload("logo_light", "logo.png", PNG_BYTES))
+        self.assertEqual(SysOptions.brand_logo_light, "")
+
+    def test_the_powered_by_line_can_be_hidden(self):
+        resp = self.client.post(self.reverse("website_config_api"), data={
+            "website_base_url": "http://test.com", "website_name": "Escuela", "website_name_shortcut": "EscuelaOJ",
+            "website_footer": "<p>Algoritmos</p>", "allow_register": True, "submission_list_show_all": False,
+            "brand_show_powered_by": False})
+        self.assertSuccess(resp)
+        self.assertFalse(SysOptions.brand_show_powered_by)
+        self.assertFalse(self.client.get(self.reverse("website_info_api")).data["data"]["brand_show_powered_by"])
 
 
 class SMTPConfigTest(APITestCase):
@@ -196,7 +280,8 @@ class LanguagePolicyAPITest(APITestCase):
 
     def test_competitor_gets_only_icpc_languages(self):
         self.create_user("competitor", "competitor")
-        self.assertEqual(sorted(self._names()), ["C", "C++", "Java", "Python3"])
+        # Kotlin is an ICPC language since task 0011: competitors get it too
+        self.assertEqual(sorted(self._names()), ["C", "C++", "Java", "Kotlin", "Python3"])
 
     def test_professor_gets_golang(self):
         self.create_admin()

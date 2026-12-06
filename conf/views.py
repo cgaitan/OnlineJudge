@@ -24,6 +24,7 @@ from submission.models import Submission
 from utils.api import APIView, CSRFExemptAPIView, validate_serializer
 from utils.shortcuts import send_email, get_env
 from utils.xss_filter import XSSHtml
+from .branding import KINDS, BrandingError, reset_image, save_image
 from .models import JudgeServer
 from .serializers import (CreateEditWebsiteConfigSerializer,
                           CreateSMTPConfigSerializer, EditSMTPConfigSerializer,
@@ -92,7 +93,8 @@ class WebsiteConfigAPI(APIView):
     def get(self, request):
         ret = {key: getattr(SysOptions, key) for key in
                ["website_base_url", "website_name", "website_name_shortcut",
-                "website_footer", "allow_register", "submission_list_show_all"]}
+                "website_footer", "allow_register", "submission_list_show_all",
+                "brand_logo_light", "brand_logo_dark", "brand_favicon", "brand_show_powered_by"]}
         return self.success(ret)
 
     @super_admin_required
@@ -103,6 +105,33 @@ class WebsiteConfigAPI(APIView):
                 with XSSHtml() as parser:
                     v = parser.clean(v)
             setattr(SysOptions, k, v)
+        return self.success()
+
+
+class BrandingAPI(APIView):
+    """Logo (light and dark theme) and favicon of the platform (task 0012). See conf/branding.py."""
+    request_parsers = ()
+
+    @super_admin_required
+    def post(self, request):
+        kind = request.POST.get("kind", "")
+        if kind not in KINDS:
+            return self.error("Unknown image kind")
+        uploaded = request.FILES.get("image")
+        if uploaded is None:
+            return self.error("No file was sent")
+        try:
+            path = save_image(kind, uploaded)
+        except BrandingError as e:
+            return self.error(str(e))
+        return self.success({"path": path})
+
+    @super_admin_required
+    def delete(self, request):
+        kind = request.GET.get("kind", "")
+        if kind not in KINDS:
+            return self.error("Unknown image kind")
+        reset_image(kind)
         return self.success()
 
 

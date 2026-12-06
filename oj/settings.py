@@ -145,6 +145,10 @@ AVATAR_UPLOAD_DIR = f"{DATA_DIR}{AVATAR_URI_PREFIX}"
 UPLOAD_PREFIX = "/public/upload"
 UPLOAD_DIR = f"{DATA_DIR}{UPLOAD_PREFIX}"
 
+# Logos and favicon uploaded by the super admin (task 0012). nginx serves /public from DATA_DIR.
+BRANDING_URI_PREFIX = "/public/branding"
+BRANDING_UPLOAD_DIR = f"{DATA_DIR}{BRANDING_URI_PREFIX}"
+
 STATICFILES_DIRS = [os.path.join(DATA_DIR, "public")]
 
 

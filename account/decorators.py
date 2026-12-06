@@ -8,25 +8,20 @@ from contest.activity import ACCESS_CODE_REQUIRED, access_granted
 from contest.models import Contest, ContestType, ContestStatus, ContestRuleType
 from utils.api import JSONResponse, APIError
 from utils.constants import CONTEST_PASSWORD_SESSION_KEY
+from utils.ip_ranges import ip_in_ranges
 from .access import is_contest_participant
 from .models import ProblemPermission
 
 
 def contest_ip_allowed(request, contest):
-    """True when the contest has no IP ranges, or the session's IP is inside one of them."""
+    """True when the contest has no IP ranges, or the session's IP is inside one of them (CIDR, A-B or one IP)."""
     if not contest.allowed_ip_ranges:
         return True
     try:
         user_ip = ipaddress.ip_address(request.session.get("ip"))
     except (TypeError, ValueError):
         return False
-    for cidr in contest.allowed_ip_ranges:
-        try:
-            if user_ip in ipaddress.ip_network(cidr, strict=False):
-                return True
-        except ValueError:
-            continue
-    return False
+    return ip_in_ranges(user_ip, contest.allowed_ip_ranges)
 
 
 class BasePermissionDecorator(object):

@@ -112,6 +112,35 @@ class FreezeRules(ActivityFixture):
         row = frozen_rank_rows(contest)[0]
         self.assertEqual(row.total_time, 10 * 60 + 20 * 60)
 
+    def test_oi_ranking_is_the_one_at_the_freeze(self):
+        # ROADMAP 0011 item 3: OI replays the latest score per problem, cut at freeze_at
+        contest = self.timed_contest(freeze_minutes=90)
+        contest.rule_type = ContestRuleType.OI
+        contest.save()
+        self.at_oi(contest, 10, self.s1, 40)
+        self.at_oi(contest, 20, self.s1, 70)  # latest before the freeze: 70 counts
+        self.at_oi(contest, 100, self.s1, 100)  # after the freeze: not counted
+        self.at_oi(contest, 30, self.s2, 90)
+        rows = frozen_rank_rows(contest)
+        by_user = {row.user_id: row for row in rows}
+        self.assertEqual(by_user[self.s1.id].total_score, 70)
+        self.assertEqual(by_user[self.s2.id].total_score, 90)
+        self.assertEqual(rows[0].user_id, self.s2.id)
+
+    def at_oi(self, contest, minutes_from_start, user, score):
+        sub = Submission.objects.create(contest=contest, problem=self.problem, user_id=user.id, username=user.username,
+                                        code="c", language="C++", result=JudgeStatus.ACCEPTED, info={},
+                                        statistic_info={"score": score})
+        Submission.objects.filter(id=sub.id).update(create_time=contest.start_time + timedelta(minutes=minutes_from_start))
+        return sub
+
+    def test_problem_statistics_stand_still_while_frozen(self):
+        # Decision 4 (task 0011): accepted counts of the problems freeze too
+        frozen = self.timed_contest(freeze_minutes=90)
+        self.assertFalse(frozen.problem_details_permission(self.s1))
+        self.assertTrue(frozen.problem_details_permission(self.prof))
+        self.assertTrue(self.timed_contest(freeze_minutes=None).problem_details_permission(self.s1))
+
     def test_check_freeze_must_start_inside_the_activity(self):
         start = timezone.now()
         end = start + timedelta(hours=1)

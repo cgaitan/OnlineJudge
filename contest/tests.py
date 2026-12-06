@@ -30,7 +30,14 @@ class ContestAdminAPITest(APITestCase):
     def test_create_contest_with_invalid_cidr(self):
         self.data["allowed_ip_ranges"] = ["127.0.0"]
         resp = self.client.post(self.url, data=self.data)
-        self.assertTrue(resp.data["data"].endswith("is not a valid cidr network"))
+        self.assertTrue(resp.data["data"].endswith("is not a valid IP range (CIDR, first-last or one IP)"))
+
+    def test_create_contest_with_ip_range_rows(self):
+        # Task 0013: a lab of 21 PCs as first-last, and the short last-octet form
+        self.data["allowed_ip_ranges"] = ["10.20.0.125-10.20.0.145", "10.20.0.200-230"]
+        self.assertSuccess(self.client.post(self.url, data=self.data))
+        self.assertEqual(Contest.objects.get(title="test title").allowed_ip_ranges,
+                         ["10.20.0.125-10.20.0.145", "10.20.0.200-230"])
 
     def test_update_contest(self):
         id = self.test_create_contest().data["data"]["id"]

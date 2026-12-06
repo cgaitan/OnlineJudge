@@ -102,6 +102,11 @@ class OptionKeys:
     smtp_config = "smtp_config"
     judge_server_token = "judge_server_token"
     throttling = "throttling"
+    # Branding (task 0012): files uploaded by the super admin, served under /public/branding
+    brand_logo_light = "brand_logo_light"
+    brand_logo_dark = "brand_logo_dark"
+    brand_favicon = "brand_favicon"
+    brand_show_powered_by = "brand_show_powered_by"
 
 
 class OptionDefaultValue:
@@ -115,6 +120,10 @@ class OptionDefaultValue:
     judge_server_token = default_token
     throttling = {"ip": {"capacity": 100, "fill_rate": 0.1, "default_capacity": 50},
                   "user": {"capacity": 20, "fill_rate": 0.03, "default_capacity": 10}}
+    brand_logo_light = ""
+    brand_logo_dark = ""
+    brand_favicon = ""
+    brand_show_powered_by = True
 
 
 class _SysOptionsMeta(type):
@@ -250,6 +259,39 @@ class _SysOptionsMeta(type):
     @throttling.setter
     def throttling(cls, value):
         cls._set_option(OptionKeys.throttling, value)
+
+    # Branding (task 0012). Each value is a public path such as /public/branding/<name>, or "" for the default.
+    @my_property
+    def brand_logo_light(cls):
+        return cls._get_option(OptionKeys.brand_logo_light)
+
+    @brand_logo_light.setter
+    def brand_logo_light(cls, value):
+        cls._set_option(OptionKeys.brand_logo_light, value)
+
+    @my_property
+    def brand_logo_dark(cls):
+        return cls._get_option(OptionKeys.brand_logo_dark)
+
+    @brand_logo_dark.setter
+    def brand_logo_dark(cls, value):
+        cls._set_option(OptionKeys.brand_logo_dark, value)
+
+    @my_property
+    def brand_favicon(cls):
+        return cls._get_option(OptionKeys.brand_favicon)
+
+    @brand_favicon.setter
+    def brand_favicon(cls, value):
+        cls._set_option(OptionKeys.brand_favicon, value)
+
+    @my_property
+    def brand_show_powered_by(cls):
+        return cls._get_option(OptionKeys.brand_show_powered_by)
+
+    @brand_show_powered_by.setter
+    def brand_show_powered_by(cls, value):
+        cls._set_option(OptionKeys.brand_show_powered_by, value)
 
     # Programming languages come from code (judge/languages.py), not from the database:
     # editing that file and restarting is enough. Migration options 0004 drops the old stored copy.

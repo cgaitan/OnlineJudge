@@ -73,12 +73,18 @@ class Contest(models.Model):
 
     # 是否有权查看problem 的一些统计信息 诸如submission_number, accepted_number 等
     def problem_details_permission(self, user):
+        if user.is_authenticated and user.is_contest_admin(self):
+            return True
+        # Board freeze (task 0011, decision 4): the statistics freeze with the ranking, or the
+        # accepted counts would show what the frozen board hides from the students
+        from .freeze import is_frozen
+        if is_frozen(self):
+            return False
         if not self.kind_info.scoreboard:
             # Workshops and exams have no scoreboard: statistics are for the activity admins only (ROADMAP ACT-3)
-            return user.is_authenticated and user.is_contest_admin(self)
+            return False
         return self.rule_type == ContestRuleType.ACM or \
                self.status == ContestStatus.CONTEST_ENDED or \
-               user.is_authenticated and user.is_contest_admin(self) or \
                self.real_time_rank
 
     class Meta:

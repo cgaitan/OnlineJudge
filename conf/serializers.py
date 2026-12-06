@@ -26,6 +26,8 @@ class CreateEditWebsiteConfigSerializer(serializers.Serializer):
     website_footer = serializers.CharField(max_length=1024 * 1024)
     allow_register = serializers.BooleanField()
     submission_list_show_all = serializers.BooleanField()
+    # Task 0012: the "Powered by OnlineJudge" line under the footer can be hidden
+    brand_show_powered_by = serializers.BooleanField(required=False)
 
 
 class JudgeServerSerializer(serializers.ModelSerializer):
